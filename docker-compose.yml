@@ -1,7 +1,7 @@
 # iZone web UI as a service.
 #   Start:     IZONE_IP=http://192.168.1.50 docker compose up -d --build
 #   Logs:      docker compose logs -f
-#   Reset pw:  docker compose exec izone-web izone web reset-password -y
+#   Reset pw:  docker compose exec izone-web izone web reset-password -y   (then choose a new one in the web UI)
 #   Remove:    docker compose down -v --rmi local   (container, data volume and image)
 services:
   izone-web:

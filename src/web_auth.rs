@@ -2,12 +2,12 @@
 //
 // Password handling for `izone web`.
 //
-// - The default password is compiled in only as a salted Argon2id hash (DEFAULT_PASSWORD_HASH).
-//   Generate it with `izone web hash-password`.
-// - A changed password is stored as an Argon2id hash, encrypted with AES-256-GCM, in the user's
+// - There is no built-in password. Until one is stored, the web UI asks the first visitor to
+//   choose one.
+// - The password is stored as an Argon2id hash, encrypted with AES-256-GCM, in the user's
 //   config directory. The 256-bit key is kept separately: macOS Keychain, Windows Credential
 //   Manager, or a 0600 key file under the user's local data directory on Linux. No sudo needed.
-// - `izone web reset-password` deletes both, so the default password applies again.
+// - `izone web reset-password` deletes both, so the next visitor chooses a new password.
 
 use std::fs;
 use std::io::Write;
@@ -19,10 +19,6 @@ use aes_gcm::aead::{Aead, KeyInit, OsRng, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use argon2::password_hash::{rand_core::OsRng as SaltRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
-
-/// Salted Argon2id hash (PHC string) of the default web password.
-/// Empty until set: run `izone web hash-password` and paste the output here.
-pub const DEFAULT_PASSWORD_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$oF/EtZU/WwaSM+93SugS/Q$F+yUw+T08PndKihHD4Jh9m9cjxZ1O7mUffPy0Rp+7G0";
 
 pub const MIN_PASSWORD_LEN: usize = 10;
 pub const MAX_PASSWORD_LEN: usize = 128;
@@ -51,10 +47,6 @@ pub fn verify_password(password: &str, phc: &str) -> bool {
     }
 }
 
-pub fn default_hash_is_valid() -> bool {
-    !DEFAULT_PASSWORD_HASH.is_empty() && PasswordHash::new(DEFAULT_PASSWORD_HASH).is_ok()
-}
-
 pub fn check_new_password(password: &str) -> Result<(), String> {
     let n = password.chars().count();
     if n < MIN_PASSWORD_LEN {
@@ -63,14 +55,11 @@ pub fn check_new_password(password: &str) -> Result<(), String> {
     if n > MAX_PASSWORD_LEN {
         return Err(format!("Password must be at most {} characters", MAX_PASSWORD_LEN));
     }
-    if verify_password(password, DEFAULT_PASSWORD_HASH) {
-        return Err("Choose a password different from the default".to_string());
-    }
     Ok(())
 }
 
 // ----------------------------------------------------------------------------
-// Encrypted storage of the changed password hash
+// Encrypted storage of the password hash
 // ----------------------------------------------------------------------------
 
 fn config_dir() -> Result<PathBuf, String> {
@@ -151,7 +140,7 @@ fn decrypt_with(key: &[u8; 32], data: &[u8]) -> Option<Vec<u8>> {
         .ok()
 }
 
-/// Store the hash of a changed password (encrypted).
+/// Store the password hash (encrypted).
 pub fn save_password_hash(phc: &str) -> Result<(), String> {
     let key = match key_store::load()? {
         Some(k) => k,
@@ -165,7 +154,7 @@ pub fn save_password_hash(phc: &str) -> Result<(), String> {
     write_private(&credential_path()?, &encrypt_with(&key, phc.as_bytes())?)
 }
 
-/// Load the stored (changed) password hash. Ok(None) = no stored password, use the default.
+/// Load the stored password hash. Ok(None) = no password set yet.
 pub fn load_password_hash() -> Result<Option<String>, String> {
     let path = credential_path()?;
     let data = match fs::read(&path) {
@@ -182,7 +171,7 @@ pub fn load_password_hash() -> Result<Option<String>, String> {
 }
 
 /// Delete the stored password and its key. Returns true if anything was removed.
-/// The password file goes first: without it the default applies, even if the key can't be
+/// The password file goes first: without it no password is set, even if the key can't be
 /// deleted (e.g. the macOS Keychain is locked or unavailable over SSH). That case is a warning.
 pub fn reset_password() -> Result<bool, String> {
     let removed_file = remove_if_exists(&credential_path()?)?;

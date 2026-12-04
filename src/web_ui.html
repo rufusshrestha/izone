@@ -415,7 +415,8 @@ async function api(method, path, body) {
     let json;
     try { json = await res.json(); } catch { throw new Error(`Unexpected response (${res.status})`); }
     if (!json.ok) {
-      if (json.auth === "login" || json.auth === "change") { showAuth(json.auth); throw new AuthRequired(json.error); }
+      // Sign-in/setup endpoints explain why they switched screens; elsewhere it's just "signed out".
+      if (json.auth === "login" || json.auth === "setup") { showAuth(json.auth, path.startsWith("auth/") ? json.error : ""); throw new AuthRequired(json.error); }
       throw new Error(json.error || `Request failed (${res.status})`);
     }
     if (!path.startsWith("auth/")) setConn(true);
@@ -1023,7 +1024,7 @@ function showAuth(mode, notice = "") {
   document.body.classList.add("signed-out");
   document.querySelectorAll(".view").forEach(v => { v.hidden = v.id !== "view-auth"; });
   document.getElementById("conn-dot").className = "dot";
-  document.getElementById("conn-text").textContent = mode === "login" ? "Signed out" : "Password change required";
+  document.getElementById("conn-text").textContent = mode === "login" ? "Signed out" : "Password not set";
   const root = document.getElementById("view-auth");
   root.hidden = false;
   if (mode === "login") {
@@ -1043,41 +1044,51 @@ function showAuth(mode, notice = "") {
       const btn = form.querySelector("#login-btn"), err = form.querySelector("#login-err"), pw = form.querySelector("#login-pw");
       btn.disabled = true; err.textContent = "";
       try {
-        const r = await api("POST", "auth/login", { password: pw.value });
-        if (r.must_change) showAuth("change"); else showTab("climate"); // always start at home after signing in
+        await api("POST", "auth/login", { password: pw.value });
+        showTab("climate"); // always start at home after signing in
       } catch (ex) {
+        if (ex instanceof AuthRequired) return;
         err.innerHTML = icon("alert") + `<span>${esc(ex.message)}</span>`;
         pw.value = ""; pw.focus();
       } finally { btn.disabled = false; }
     });
   } else {
-    root.innerHTML = `<div class="auth-wrap"><form class="card auth-card" id="change-form">
+    root.innerHTML = `<div class="auth-wrap"><form class="card auth-card" id="setup-form">
       <div class="brand-mark">${icon("key")}</div>
-      <div><h1>Choose a new password</h1></div>
-      <p>You signed in with the default password. Set your own to continue.</p>
-      ${passwordFields()}
-      <div class="form-error" id="change-err" role="alert"></div>
-      <button class="btn primary" type="submit" id="change-btn">Save and continue</button>
-      <button class="btn ghost" type="button" data-action="sign-out">Sign out</button>
+      <div><h1>Choose a password</h1></div>
+      <p>${notice ? esc(notice) : "Welcome to iZone. Choose the password you'll use to sign in on every device."}</p>
+      ${passwordFields(false)}
+      <div class="form-error" id="setup-err" role="alert"></div>
+      <button class="btn primary" type="submit" id="setup-btn">Save and continue</button>
     </form></div>`;
-    const form = root.querySelector("#change-form");
-    form.querySelector("#pw-current").focus();
+    const form = root.querySelector("#setup-form");
+    form.querySelector("#pw-new").focus();
     form.addEventListener("submit", async e => {
       e.preventDefault();
-      if (await submitPasswordChange(form, form.querySelector("#change-err"), form.querySelector("#change-btn"))) {
-        toast("Password changed");
+      const nw = form.querySelector("#pw-new").value, rep = form.querySelector("#pw-repeat").value;
+      const err = form.querySelector("#setup-err"), btn = form.querySelector("#setup-btn");
+      const fail = m => { err.innerHTML = icon("alert") + `<span>${esc(m)}</span>`; };
+      err.textContent = "";
+      if ([...nw].length < 10) return fail("The password must be at least 10 characters.");
+      if (nw !== rep) return fail("The passwords don't match.");
+      btn.disabled = true;
+      try {
+        await api("POST", "auth/setup", { new: nw });
+        toast("Password saved");
         showTab("climate");
-      }
+      } catch (ex) {
+        if (!(ex instanceof AuthRequired)) fail(ex.message);
+      } finally { btn.disabled = false; }
     });
   }
 }
 
-function passwordFields() {
+function passwordFields(withCurrent = true) {
   return `<input type="text" name="username" value="izone" autocomplete="username" hidden>
-    <label class="field">Current password<input type="password" id="pw-current" autocomplete="current-password" required maxlength="128"></label>
+    ${withCurrent ? `<label class="field">Current password<input type="password" id="pw-current" autocomplete="current-password" required maxlength="128"></label>` : ""}
     <label class="field">New password<input type="password" id="pw-new" autocomplete="new-password" required minlength="10" maxlength="128"></label>
     <label class="field">Repeat new password<input type="password" id="pw-repeat" autocomplete="new-password" required maxlength="128"></label>
-    <div class="hint">At least 10 characters. Changing it signs out other devices.</div>`;
+    <div class="hint">At least 10 characters.${withCurrent ? " Changing it signs out other devices." : ""}</div>`;
 }
 
 async function submitPasswordChange(root, errEl, btn) {
@@ -1111,8 +1122,8 @@ async function boot() {
   hydrateIcons();
   try {
     const s = await api("GET", "auth/status");
+    if (s.setup_required) return showAuth("setup");
     if (!s.authenticated) return showAuth("login");
-    if (s.must_change) return showAuth("change");
     showTab(requestedTab());
   } catch (e) {
     if (e instanceof AuthRequired) return;

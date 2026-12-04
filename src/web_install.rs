@@ -92,7 +92,7 @@ pub fn uninstall() -> Result<Vec<String>, String> {
         removed.push(format!("systemd service {}", path.display()));
     }
 
-    // 2. Changed web password (encrypted file) and its encryption key
+    // 2. Web password (encrypted file) and its encryption key
     let cred = web_auth::credential_path()?;
     let had_cred = cred.exists();
     if web_auth::reset_password()? || had_cred {

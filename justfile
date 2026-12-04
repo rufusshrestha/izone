@@ -1,38 +1,18 @@
 # iZone: common tasks. Run `just` to list them.
 #
-#   just up          set up anything missing (password, controller address), then start the web UI in Docker
-#   just clean       remove everything: container, image, data volume (changed password), .env, local web data, build output
+#   just up          set up anything missing (controller address, port), then start the web UI in Docker
+#   just clean       remove everything: container, image, data volume (web password), .env, local web data, build output
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
-
-auth_file := "src/web_auth.rs"
 
 # List available tasks
 default:
     @just --list --unsorted
 
 # Set up anything missing, then build and start the web UI in Docker
-up: _ensure-password _ensure-env
+up: _ensure-env
     docker compose up -d --build
     @just _wait
-
-# Set (or change) the built-in default web password. Prompts without echo; stores only a salted hash.
-password:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "Choose the built-in default web password (at least 10 characters)."
-    echo "Only a salted hash is saved, in {{auth_file}}. This repo is public, so use a long password"
-    echo "you don't use anywhere else; you'll be asked to replace it the first time you sign in."
-    echo
-    echo "Building izone first (the first build can take a few minutes)…"
-    cargo build -q
-    echo "Ready. Type the password when asked (nothing is shown while you type)."
-    hash=$(./target/debug/izone web hash-password | grep '^\$argon2id\$' || true)
-    if [[ -z "$hash" ]]; then echo "No hash was produced; nothing changed." >&2; exit 1; fi
-    sed -i.bak "s|^pub const DEFAULT_PASSWORD_HASH: &str = \".*\";|pub const DEFAULT_PASSWORD_HASH: \&str = \"$hash\";|" {{auth_file}}
-    rm -f {{auth_file}}.bak
-    grep -q "$hash" {{auth_file}} || { echo "Could not update {{auth_file}}" >&2; exit 1; }
-    echo "✓ Default password hash saved in {{auth_file}}. Rebuild to use it: just up"
 
 # Set the controller address and web port (saved in .env, which docker compose reads)
 configure:
@@ -52,7 +32,7 @@ configure:
     printf 'IZONE_IP=%s\nIZONE_WEB_PORT=%s\n' "$ip" "$port" > .env
     echo "✓ Saved to .env (controller $ip, port $port)"
 
-# Stop the web UI (keeps your changed password)
+# Stop the web UI (keeps your web password)
 down:
     docker compose down
 
@@ -70,7 +50,7 @@ status:
     @docker compose ps
     @just _url
 
-# Reset the web password to the built-in default (signs everyone out)
+# Forget the web password; the next visitor chooses a new one (signs everyone out)
 reset-password:
     docker compose exec izone-web izone web reset-password -y
 
@@ -82,23 +62,18 @@ build:
 test:
     cargo test
 
-# Remove EVERYTHING: container, image, data volume (changed password + key), .env, local web data, build output
+# Remove EVERYTHING: container, image, data volume (web password + key), .env, local web data, build output
 clean:
     #!/usr/bin/env bash
     set -euo pipefail
     echo "This removes:"
-    echo "  - the izone-web container, its image and the data volume (your changed web password and its key)"
+    echo "  - the izone-web container, its image and the data volume (your web password and its key)"
     echo "  - .env (controller address and port)"
     echo "  - anything 'izone web' stored on this computer outside Docker (service, password, key)"
     echo "  - the build output (target/)"
     echo "It keeps the source code."
     read -rp "Continue? [y/N] " ok
     [[ "$ok" =~ ^[Yy]([Ee][Ss])?$ ]] || { echo "Cancelled. Nothing was removed."; exit 0; }
-    reset_default=no
-    if ! grep -q '^pub const DEFAULT_PASSWORD_HASH: &str = "";' {{auth_file}}; then
-      read -rp "Also remove the default web password from {{auth_file}}, so the next 'just up' asks for a new one? [y/N] " rd
-      [[ "$rd" =~ ^[Yy]([Ee][Ss])?$ ]] && reset_default=yes
-    fi
     docker compose down -v --rmi local --remove-orphans || true
     rm -f .env && echo "✓ removed .env"
     if [[ -x target/release/izone ]]; then bin=target/release/izone
@@ -106,25 +81,12 @@ clean:
     else bin=""; fi
     if [[ -n "$bin" ]]; then "$bin" web uninstall -y || true; fi
     cargo clean && echo "✓ removed target/"
-    if [[ "$reset_default" == yes ]]; then
-      sed -i.bak 's|^pub const DEFAULT_PASSWORD_HASH: &str = ".*";|pub const DEFAULT_PASSWORD_HASH: \&str = "";|' {{auth_file}}
-      rm -f {{auth_file}}.bak
-      echo "✓ removed the default web password from {{auth_file}} (the next 'just up' will ask for one)"
-    fi
     echo "✓ Clean."
 
 # Same as clean
 uninstall: clean
 
 # --- helpers ---------------------------------------------------------------
-
-_ensure-password:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if grep -q '^pub const DEFAULT_PASSWORD_HASH: &str = "";' {{auth_file}}; then
-      echo "No default web password is set yet."
-      just password
-    fi
 
 _ensure-env:
     #!/usr/bin/env bash
@@ -143,6 +105,9 @@ _wait:
     for _ in $(seq 1 30); do
       if curl -fs -o /dev/null "http://localhost:$port/api/auth/status"; then
         echo "✓ iZone web UI is running: http://localhost:$port"
+        if curl -fs "http://localhost:$port/api/auth/status" | grep -q '"setup_required":true'; then
+          echo "  No password is set yet: open it now and choose one."
+        fi
         exit 0
       fi
       sleep 1

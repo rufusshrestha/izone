@@ -88,13 +88,12 @@ impl WarningSamples {
 const MAX_FAILURES: u32 = 5; // per client address
 const GLOBAL_MAX_FAILURES: usize = 20; // across all addresses, within LOCKOUT
 const LOCKOUT: Duration = Duration::from_secs(15 * 60);
-const SESSION_TTL: Duration = Duration::from_secs(365 * 24 * 3600); // 1 year (browsers allow up to 400 days)
+const SESSION_TTL: Duration = Duration::from_secs(7 * 24 * 3600); // 7 days
 const MAX_SESSIONS: usize = 100;
 const COOKIE: &str = "izone_session";
 
 struct Session {
     expires: Instant,
-    must_change: bool,
 }
 
 #[derive(Default)]
@@ -103,9 +102,9 @@ struct Failures {
     locked_until: Option<Instant>,
 }
 
-/// The password hash in effect: the stored (changed) one, or the compiled-in default.
+/// The stored password hash, if one has been set.
 enum Credential {
-    Default,
+    Unset, // first run (or after reset-password): the web UI asks for a new password
     Custom(String),
     Broken(String), // stored file exists but can't be read
 }
@@ -121,7 +120,7 @@ struct Auth {
 impl Auth {
     fn load() -> Auth {
         let mut a = Auth {
-            credential: Credential::Default,
+            credential: Credential::Unset,
             stamp: None,
             sessions: HashMap::new(),
             failures: HashMap::new(),
@@ -135,7 +134,7 @@ impl Auth {
         self.stamp = web_auth::credential_stamp();
         self.credential = match web_auth::load_password_hash() {
             Ok(Some(h)) => Credential::Custom(h),
-            Ok(None) => Credential::Default,
+            Ok(None) => Credential::Unset,
             Err(e) => Credential::Broken(e),
         };
     }
@@ -149,16 +148,17 @@ impl Auth {
         }
     }
 
-    fn hash(&self) -> Result<&str, String> {
+    /// The stored hash. Err((status, message, auth hint)) when there's nothing to check against.
+    fn hash(&self) -> Result<&str, (u16, String, Option<&'static str>)> {
         match &self.credential {
-            Credential::Default => Ok(web_auth::DEFAULT_PASSWORD_HASH),
+            Credential::Unset => Err((409, "No password is set yet. Choose one to continue.".to_string(), Some("setup"))),
             Credential::Custom(h) => Ok(h),
-            Credential::Broken(e) => Err(e.clone()),
+            Credential::Broken(e) => Err((500, e.clone(), None)),
         }
     }
 
-    fn is_default(&self) -> bool {
-        matches!(self.credential, Credential::Default)
+    fn is_unset(&self) -> bool {
+        matches!(self.credential, Credential::Unset)
     }
 
     /// Seconds until this address (or everyone) may try again, if locked out.
@@ -200,7 +200,7 @@ impl Auth {
         }
     }
 
-    fn new_session(&mut self, must_change: bool) -> String {
+    fn new_session(&mut self) -> String {
         let now = Instant::now();
         self.sessions.retain(|_, s| s.expires > now);
         if self.sessions.len() >= MAX_SESSIONS {
@@ -212,7 +212,7 @@ impl Auth {
         let mut bytes = [0u8; 32];
         OsRng.fill_bytes(&mut bytes);
         let token: String = bytes.iter().map(|b| format!("{:02x}", b)).collect();
-        self.sessions.insert(token.clone(), Session { expires: now + SESSION_TTL, must_change });
+        self.sessions.insert(token.clone(), Session { expires: now + SESSION_TTL });
         token
     }
 
@@ -238,11 +238,6 @@ fn device_err(msg: impl Into<String>) -> (u16, String) {
 }
 
 pub fn run(host: &str, port: u16) {
-    if !web_auth::default_hash_is_valid() {
-        eprintln!("{}", "Error: no default web password is configured in this build.".red());
-        eprintln!("Run `izone web hash-password`, then put the printed hash in DEFAULT_PASSWORD_HASH (src/web_auth.rs) and rebuild.");
-        exit(1);
-    }
     let auth = Auth::load();
     let addr = format!("{}:{}", host, port);
     let server = match Server::http(&addr) {
@@ -258,9 +253,17 @@ pub fn run(host: &str, port: u16) {
     println!("iZone web UI running at {}", format!("http://{}:{}/", shown_host, port).green().bold());
     println!("Controller: {}", &**IZONE_IP);
     match &auth.credential {
-        Credential::Default => println!("Password: {} (you'll be asked to change it after signing in)", "default".yellow()),
-        Credential::Custom(_) => println!("Password: custom, stored in {}", web_auth::storage_description()),
+        Credential::Unset => println!("Password: {} (open the address above to choose one)", "not set yet".yellow()),
+        Credential::Custom(_) => println!("Password: set, stored in {}", web_auth::storage_description()),
         Credential::Broken(e) => println!("{}", format!("Warning: {}", e).red()),
+    }
+    if auth.is_unset() && !loopback {
+        println!(
+            "{}",
+            "Warning: no password is set and this address is reachable from your network. Whoever opens it first chooses the password: open it now."
+                .yellow()
+                .bold()
+        );
     }
     if !loopback {
         println!(
@@ -399,6 +402,7 @@ fn handle(ctx: &Ctx, mut req: Request) {
     let secure = header(&req, "X-Forwarded-Proto").map_or(false, |p| p.eq_ignore_ascii_case("https"));
     match (&method, path.as_str()) {
         (Method::Get, "/api/auth/status") => return auth_status(ctx, req, token.as_deref()),
+        (Method::Post, "/api/auth/setup") => return auth_setup(ctx, req, ip, &body, secure),
         (Method::Post, "/api/auth/login") => return auth_login(ctx, req, ip, &body, secure),
         (Method::Post, "/api/auth/logout") => return auth_logout(ctx, req, token.as_deref(), secure),
         (Method::Post, "/api/auth/password") => return auth_change(ctx, req, ip, token.as_deref(), &body),
@@ -407,12 +411,11 @@ fn handle(ctx: &Ctx, mut req: Request) {
     {
         let mut auth = ctx.auth.lock().unwrap_or_else(|p| p.into_inner());
         auth.refresh();
-        match auth.session(token.as_deref()) {
-            None => return respond_json(req, 401, json!({"ok": false, "error": "Please sign in", "auth": "login"})),
-            Some(s) if s.must_change => {
-                return respond_json(req, 403, json!({"ok": false, "error": "Change the default password to continue", "auth": "change"}))
-            }
-            Some(_) => {}
+        if auth.is_unset() {
+            return respond_json(req, 401, json!({"ok": false, "error": "Choose a password to continue", "auth": "setup"}));
+        }
+        if auth.session(token.as_deref()).is_none() {
+            return respond_json(req, 401, json!({"ok": false, "error": "Please sign in", "auth": "login"}));
         }
     }
     *ctx.last_activity.lock().unwrap_or_else(|p| p.into_inner()) = Instant::now();
@@ -496,12 +499,41 @@ fn lockout_message(secs: u64) -> String {
 fn auth_status(ctx: &Ctx, req: Request, token: Option<&str>) {
     let mut auth = ctx.auth.lock().unwrap_or_else(|p| p.into_inner());
     auth.refresh();
-    let (authenticated, must_change) = match auth.session(token) {
-        Some(s) => (true, s.must_change),
-        None => (false, false),
-    };
+    let setup_required = auth.is_unset();
+    let authenticated = !setup_required && auth.session(token).is_some();
     drop(auth);
-    respond_json(req, 200, json!({"ok": true, "data": {"authenticated": authenticated, "must_change": must_change}}))
+    respond_json(req, 200, json!({"ok": true, "data": {"authenticated": authenticated, "setup_required": setup_required}}))
+}
+
+/// First run: choose the password. Only allowed while none is stored; signs the caller in.
+fn auth_setup(ctx: &Ctx, req: Request, ip: IpAddr, body: &Value, secure: bool) {
+    let Some(new) = password_field(body, "new") else {
+        return respond_json(req, 400, json!({"ok": false, "error": "New password is required"}));
+    };
+    if let Err(e) = web_auth::check_new_password(new) {
+        return respond_json(req, 400, json!({"ok": false, "error": e}));
+    }
+    // Hold the lock from the check to the save, so two first visitors can't both set it.
+    let mut auth = ctx.auth.lock().unwrap_or_else(|p| p.into_inner());
+    auth.refresh();
+    if !auth.is_unset() {
+        drop(auth);
+        println!("{} password setup from {} refused (already set)", "✗".red(), ip);
+        return respond_json(req, 409, json!({"ok": false, "error": "A password has already been set. Please sign in.", "auth": "login"}));
+    }
+    let saved = web_auth::hash_password(new).and_then(|h| web_auth::save_password_hash(&h));
+    if let Err(e) = saved {
+        drop(auth);
+        eprintln!("{} could not save the web password: {}", "✗".red(), e);
+        return respond_json(req, 500, json!({"ok": false, "error": format!("Could not save the password: {}", e)}));
+    }
+    auth.reload();
+    auth.sessions.clear();
+    let token = auth.new_session();
+    drop(auth);
+    println!("{} web password set from {}", "✓".green(), ip);
+    let cookie = session_cookie(&token, SESSION_TTL.as_secs(), secure);
+    respond_json_with(req, 200, json!({"ok": true, "data": null}), vec![cookie])
 }
 
 fn auth_login(ctx: &Ctx, req: Request, ip: IpAddr, body: &Value, secure: bool) {
@@ -517,19 +549,18 @@ fn auth_login(ctx: &Ctx, req: Request, ip: IpAddr, body: &Value, secure: bool) {
     }
     let hash = match auth.hash() {
         Ok(h) => h.to_string(),
-        Err(e) => {
+        Err((status, e, hint)) => {
             drop(auth);
-            return respond_json(req, 500, json!({"ok": false, "error": e}));
+            return respond_json(req, status, json!({"ok": false, "error": e, "auth": hint}));
         }
     };
     if web_auth::verify_password(password, &hash) {
         auth.failures.remove(&ip);
-        let must_change = auth.is_default();
-        let token = auth.new_session(must_change);
+        let token = auth.new_session();
         drop(auth);
         println!("{} signed in from {}", "✓".green(), ip);
         let cookie = session_cookie(&token, SESSION_TTL.as_secs(), secure);
-        respond_json_with(req, 200, json!({"ok": true, "data": {"must_change": must_change}}), vec![cookie])
+        respond_json_with(req, 200, json!({"ok": true, "data": null}), vec![cookie])
     } else {
         let left = auth.record_failure(ip);
         drop(auth);
@@ -559,6 +590,10 @@ fn auth_change(ctx: &Ctx, req: Request, ip: IpAddr, token: Option<&str>, body: &
     };
     let mut auth = ctx.auth.lock().unwrap_or_else(|p| p.into_inner());
     auth.refresh();
+    if auth.is_unset() {
+        drop(auth);
+        return respond_json(req, 401, json!({"ok": false, "error": "The password was reset. Choose a new one to continue.", "auth": "setup"}));
+    }
     let Some(token) = token.filter(|t| auth.sessions.contains_key(*t)).map(str::to_string) else {
         drop(auth);
         return respond_json(req, 401, json!({"ok": false, "error": "Please sign in", "auth": "login"}));
@@ -573,9 +608,9 @@ fn auth_change(ctx: &Ctx, req: Request, ip: IpAddr, token: Option<&str>, body: &
     }
     let hash = match auth.hash() {
         Ok(h) => h.to_string(),
-        Err(e) => {
+        Err((status, e, hint)) => {
             drop(auth);
-            return respond_json(req, 500, json!({"ok": false, "error": e}));
+            return respond_json(req, status, json!({"ok": false, "error": e, "auth": hint}));
         }
     };
     if !web_auth::verify_password(current, &hash) {
@@ -603,12 +638,9 @@ fn auth_change(ctx: &Ctx, req: Request, ip: IpAddr, token: Option<&str>, body: &
     auth.failures.remove(&ip);
     // Sign out every other session; this one continues.
     auth.sessions.retain(|k, _| *k == token);
-    if let Some(s) = auth.sessions.get_mut(&token) {
-        s.must_change = false;
-    }
     drop(auth);
     println!("{} web password changed from {} (other sessions signed out)", "✓".green(), ip);
-    respond_json(req, 200, json!({"ok": true, "data": {"must_change": false}}))
+    respond_json(req, 200, json!({"ok": true, "data": null}))
 }
 
 fn parse_index(s: &str, max: u8) -> Result<u8, (u16, String)> {

@@ -16,7 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && mkdir -p /data && chown izone:izone /data && chmod 700 /data
 COPY --from=build /src/target/release/izone /usr/local/bin/izone
 USER izone
-# The changed web password (encrypted) and its key live in the /data volume.
+# The web password (encrypted) and its key live in the /data volume.
 ENV HOME=/data XDG_CONFIG_HOME=/data/config XDG_DATA_HOME=/data/share
 VOLUME /data
 EXPOSE 8080

@@ -5,6 +5,19 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.2.0] - 2026-12-04
+
+### Changed
+- Web UI: no built-in default password. On first run (or after `izone web reset-password`)
+  the web UI asks the first visitor to choose a password and signs them in. The server log
+  warns while no password is set and the server is reachable from the network.
+- `izone web reset-password` now removes the password instead of restoring a default.
+- `just up` no longer asks for a password or edits `src/web_auth.rs`.
+- Web UI sign-in sessions last 7 days again (was 1 year).
+
+### Removed
+- `izone web hash-password` and `DEFAULT_PASSWORD_HASH` (and the `just password` task).
+
 ## [1.1.5] - 2026-11-05
 
 ### Changed

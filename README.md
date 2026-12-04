@@ -573,18 +573,18 @@ izone web --port 9000
 
 ### Signing in
 
-- The built-in default password is compiled in only as a salted Argon2id hash
-  (`DEFAULT_PASSWORD_HASH` in `src/web_auth.rs`). To set it, run `izone web hash-password`,
-  paste the printed hash there and rebuild. The server refuses to start until it's set.
-- After signing in with the default password you must choose a new one (10+ characters)
-  before anything else works.
+- There is no built-in password. The first time you open the web UI (or after
+  `izone web reset-password`) it asks you to choose one (10+ characters), then signs you in.
+- Until a password is set, **whoever opens the web UI first chooses it**. If you start it with
+  `--host 0.0.0.0` (or in Docker), open it straight away; the server log warns you while no
+  password is set.
 - 5 wrong passwords from one address lock that address out for 15 minutes; 20 failures across
   all addresses within 15 minutes lock sign-in for everyone. Lockouts reset when the server restarts.
-- Sessions use a random token in an `HttpOnly`, `SameSite=Strict` cookie and last 1 year
+- Sessions use a random token in an `HttpOnly`, `SameSite=Strict` cookie and last 7 days
   (they end sooner if the server restarts, the password changes, or you sign out).
   Changing the password signs out every other device.
 
-The changed password is stored as an Argon2id hash, encrypted with AES-256-GCM:
+The password is stored as an Argon2id hash, encrypted with AES-256-GCM:
 
 | OS | Encrypted password | Encryption key |
 |---|---|---|
@@ -593,8 +593,8 @@ The changed password is stored as an Argon2id hash, encrypted with AES-256-GCM:
 | Windows | `%APPDATA%\izone\web-password.enc` | Windows Credential Manager (`izone-web`) |
 
 ```bash
-izone web reset-password       # back to the default password (signs everyone out)
-izone web uninstall            # remove the service, changed password and key, empty folders
+izone web reset-password       # forget the password; the web UI asks for a new one (signs everyone out)
+izone web uninstall            # remove the service, password and key, empty folders
 ```
 
 `uninstall` leaves your `config.toml` (the controller address, also used by the CLI) and the
@@ -623,7 +623,7 @@ A manual unit file is in `contrib/izone-web.service`.
 The easiest way is [`just`](https://github.com/casey/just) (`brew install just`):
 
 ```bash
-just up        # asks for anything missing (default password, controller address, port), then starts it
+just up        # asks for anything missing (controller address, port), then starts it; choose a password in the browser
 just logs      # follow the logs
 just clean     # remove everything: container, image, data volume, .env, local web data, target/
 just           # list all tasks
@@ -639,7 +639,7 @@ docker compose down -v --rmi local           # remove container, data volume and
 ```
 
 The container runs as a non-root user with a read-only filesystem and no capabilities;
-the changed password and its key are kept in the `izone-data` volume. `IZONE_IP` sets the
+the web password and its key are kept in the `izone-data` volume. `IZONE_IP` sets the
 controller address (it also works outside Docker and overrides config files). With Docker's
 port mapping every client appears to come from the same address, so the 5-attempt lockout
 applies to all clients together.
