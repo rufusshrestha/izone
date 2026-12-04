@@ -21,6 +21,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::api::{build_client, make_query_request, try_command_request};
 use crate::constants::IZONE_IP;
+use crate::weather;
 use crate::web_auth;
 
 const UI_HTML: &str = include_str!("web_ui.html");
@@ -36,6 +37,8 @@ struct Ctx {
     device: Mutex<()>,
     auth: Mutex<Auth>,
     warnings: Mutex<WarningSamples>,
+    weather: Mutex<Option<(Instant, weather::Location, Value)>>,
+    weather_fetch: Mutex<()>, // one Open-Meteo request at a time
     last_activity: Mutex<Instant>,
     port: u16,
     loopback: bool,
@@ -279,6 +282,8 @@ pub fn run(host: &str, port: u16) {
         device: Mutex::new(()),
         auth: Mutex::new(auth),
         warnings: Mutex::new(WarningSamples::default()),
+        weather: Mutex::new(None),
+        weather_fetch: Mutex::new(()),
         last_activity: Mutex::new(Instant::now() - WARN_ACTIVE_FOR),
         port,
         loopback,
@@ -419,6 +424,28 @@ fn handle(ctx: &Ctx, mut req: Request) {
         }
     }
     *ctx.last_activity.lock().unwrap_or_else(|p| p.into_inner()) = Instant::now();
+
+    // Weather doesn't touch the controller, so it doesn't wait for (or hold) the device lock.
+    match (&method, path.as_str()) {
+        (Method::Get, "/api/weather") => return respond_json(req, 200, json!({"ok": true, "data": get_weather(ctx)})),
+        (Method::Post, "/api/weather/search") => {
+            let q = body.get("q").and_then(Value::as_str).unwrap_or("");
+            return match weather::search(&ctx.client, q) {
+                Ok(c) => respond_json(req, 200, json!({"ok": true, "data": c})),
+                Err(e) => respond_json(req, 400, json!({"ok": false, "error": sentence(&e)})),
+            };
+        }
+        (Method::Post, "/api/weather/location") => {
+            return match post_weather_location(ctx, &body) {
+                Ok(data) => {
+                    println!("{} {} weather location changed", "✓".green(), path);
+                    respond_json(req, 200, json!({"ok": true, "data": data}))
+                }
+                Err((status, e)) => respond_json(req, status, json!({"ok": false, "error": e})),
+            };
+        }
+        _ => {}
+    }
 
     let segments: Vec<&str> = path.trim_start_matches("/api/").trim_end_matches('/').split('/').collect();
     let result: ApiResult = {
@@ -695,6 +722,91 @@ fn num(v: &Value, key: &str) -> i64 {
 
 fn zone_count(sys: &Value) -> u8 {
     (num(sys, "NoOfZones").clamp(0, MAX_ZONES as i64)) as u8
+}
+
+// ----------------------------------------------------------------------------
+// Weather (Open-Meteo; see weather.rs)
+// ----------------------------------------------------------------------------
+
+const WEATHER_TTL: Duration = Duration::from_secs(10 * 60);
+const WEATHER_RETRY: Duration = Duration::from_secs(60); // after an error
+
+/// Always "succeeds": problems are reported in the payload so the card can explain them.
+/// {weather, error, needs_location, loading, locked_by, off}
+///
+/// Never makes a request while holding a lock other requests need: a slow weather service
+/// must not tie up the web server's few worker threads (or the AC controls).
+fn get_weather(ctx: &Ctx) -> Value {
+    let locked_by = weather::location_locked_by();
+    let problem = |e: weather::WeatherError| {
+        if !e.needs_location && !weather::turned_off() {
+            eprintln!("{} weather: {}", "✗".red(), e.message);
+        }
+        json!({"weather": null, "error": sentence(&e.message), "needs_location": e.needs_location, "loading": false,
+               "locked_by": locked_by, "off": weather::turned_off()})
+    };
+    // Where: cheap (a saved file, or a cached lookup), and re-read every time, so a location
+    // changed with `izone weather set-location` shows up straight away.
+    let location = match weather::location(&ctx.client) {
+        Ok(l) => l,
+        Err(e) => return problem(e), // not cached: nothing slow happened
+    };
+    let cached = |ctx: &Ctx| -> Option<(bool, Value)> {
+        let cache = ctx.weather.lock().unwrap_or_else(|p| p.into_inner());
+        let (at, loc, v) = cache.as_ref()?;
+        if *loc != location {
+            return None;
+        }
+        let ttl = if v["weather"].is_null() { WEATHER_RETRY } else { WEATHER_TTL };
+        Some((at.elapsed() < ttl, v.clone()))
+    };
+    if let Some((true, v)) = cached(ctx) {
+        return v;
+    }
+    // One fetch at a time. Everyone else gets the previous result (or "loading") right away.
+    let _fetching = match ctx.weather_fetch.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            return match cached(ctx) {
+                Some((_, v)) if !v["weather"].is_null() => v,
+                _ => json!({"weather": null, "error": "Loading the weather…", "needs_location": false, "loading": true,
+                            "locked_by": locked_by, "off": false}),
+            };
+        }
+    };
+    if let Some((true, v)) = cached(ctx) {
+        return v; // filled in while we waited for our turn
+    }
+    let v = match weather::forecast(&ctx.client, location.clone()) {
+        Ok(w) => json!({"weather": w, "error": null, "needs_location": false, "loading": false, "locked_by": locked_by, "off": false}),
+        Err(e) => problem(e),
+    };
+    *ctx.weather.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), location, v.clone()));
+    v
+}
+
+/// {latitude, longitude, name} (a match picked from /api/weather/search), or {clear: true}.
+fn post_weather_location(ctx: &Ctx, body: &Value) -> ApiResult {
+    if let Some(from) = weather::location_locked_by() {
+        return Err((409, format!("The weather location is set in {}. Change it there.", from)));
+    }
+    if body.get("clear").and_then(Value::as_bool) == Some(true) {
+        weather::clear_saved().map_err(|e| (500, sentence(&e)))?;
+    } else if let (Some(lat), Some(lon)) = (body.get("latitude").and_then(Value::as_f64), body.get("longitude").and_then(Value::as_f64)) {
+        let name = body.get("name").and_then(Value::as_str).unwrap_or("");
+        weather::save_choice(lat, lon, name).map_err(|e| bad(sentence(&e)))?;
+    } else {
+        return Err(bad("Send latitude, longitude and name, or clear"));
+    }
+    *ctx.weather.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    Ok(get_weather(ctx))
+}
+
+/// weather.rs errors read like CLI messages ("could not ..."); capitalise them for the UI.
+fn sentence(e: &str) -> String {
+    let mut c = e.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 fn get_system(ctx: &Ctx) -> ApiResult {

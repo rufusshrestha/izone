@@ -12,6 +12,7 @@ mod commands;
 mod constants;
 mod helpers;
 mod models;
+mod weather;
 mod web;
 mod web_auth;
 mod web_install;
@@ -66,6 +67,9 @@ enum Commands {
     /// Ventilation system control (ventilation|vent)
     #[clap(name = "ventilation", alias = "vent")]
     Ventilation(VentilationArgs),
+    /// Show local weather: now, the next hours, today and tomorrow. (weather|w)
+    #[clap(name = "weather", alias = "w")]
+    Weather(WeatherArgs),
     /// Run a web UI for controlling the system (default http://localhost:8080; sign-in required).
     Web(WebArgs),
 }
@@ -312,6 +316,28 @@ struct WebArgs {
     /// Defaults to running the web server.
     #[command(subcommand)]
     action: Option<WebAction>,
+}
+
+#[derive(Args, Debug)]
+struct WeatherArgs {
+    #[arg(long, default_value_t = 6, value_parser = clap::value_parser!(u8).range(1..=11), help = "How many upcoming hours to show (1-11)")]
+    hours: u8,
+    /// Defaults to showing the weather.
+    #[command(subcommand)]
+    action: Option<WeatherAction>,
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum WeatherAction {
+    /// Save the weather location: a suburb or town, or "<latitude>,<longitude>".
+    #[clap(name = "set-location")]
+    SetLocation {
+        #[arg(required = true, num_args = 1.., allow_hyphen_values = true, help = "e.g. Sydney, or -33.87,151.21")]
+        place: Vec<String>,
+    },
+    /// Forget the saved weather location (you will be asked again).
+    #[clap(name = "clear-location")]
+    ClearLocation,
 }
 
 #[derive(clap::Subcommand, Debug)]
@@ -762,6 +788,11 @@ fn main() {
         Commands::Off => {
             system::turn_off_ac(&client);
         }
+        Commands::Weather(args) => match args.action {
+            None => weather::show(&client, args.hours as usize),
+            Some(WeatherAction::SetLocation { place }) => weather::cli_set_location(&client, &place.join(" ")),
+            Some(WeatherAction::ClearLocation) => weather::cli_clear_location(),
+        },
         Commands::Status => {
             system::get_system_status(&client);
         }

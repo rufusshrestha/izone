@@ -101,6 +101,28 @@ main { max-width: 1180px; margin: 0 auto; padding: 28px 24px 64px; }
 .btn.danger.solid { background: var(--bad); color: #fff; border-color: transparent; }
 .btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
 .btn.sm { padding: 6px 12px; font-size: 13px; border-radius: 9px; }
+
+/* 3D press: buttons rise on hover (a darker bottom edge, like a key) and press in on click.
+   --edge is the key's side; filled buttons use a darker step of their own colour. */
+.btn, .icon-btn, .stepper button, .seg button, .wx-pick button {
+  --edge: color-mix(in srgb, var(--border) 55%, #000 45%);
+  transition: transform .12s ease, box-shadow .12s ease, background .15s, color .15s, filter .15s, border-color .15s;
+}
+.btn.primary { --edge: color-mix(in srgb, var(--accent) 62%, #000); }
+.btn.danger.solid { --edge: color-mix(in srgb, var(--bad) 62%, #000); }
+:is(.btn, .icon-btn, .stepper button, .wx-pick button, .seg button:not([aria-pressed="true"])):hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 0 var(--edge), 0 6px 14px rgba(0,0,0,.12);
+}
+:is(.btn, .icon-btn, .stepper button, .wx-pick button, .seg button):active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: inset 0 2px 4px rgba(0,0,0,.22);
+  transition-duration: .05s;
+}
+.btn.ghost:hover:not(:disabled) { box-shadow: none; }
+.seg button:not([aria-pressed="true"]):hover:not(:disabled) { background: var(--surface); }
+.power-btn:hover:not(:disabled) { transform: translateY(-2px); }
+.power-btn:active:not(:disabled) { transform: translateY(1px) scale(.97); }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: var(--surface-2); color: var(--muted); }
 .chip.ok { background: color-mix(in srgb, var(--ok) 13%, transparent); color: var(--ok); }
 .chip.warn { background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); }
@@ -138,7 +160,6 @@ label.field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); fon
   transition: background .25s, color .25s, box-shadow .25s, transform .1s;
 }
 .power-btn svg { width: 38px; height: 38px; stroke-width: 2.2; }
-.power-btn:active { transform: scale(.97); }
 .power-btn.on { background: var(--mode-c, var(--accent)); color: #fff; box-shadow: 0 10px 30px color-mix(in srgb, var(--mode-c, var(--accent)) 45%, transparent); }
 .power-label { font-weight: 650; }
 .power-label small { display: block; color: var(--muted); font-weight: 500; font-size: 13px; }
@@ -156,6 +177,67 @@ label.field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); fon
 .banner.warn { background: color-mix(in srgb, var(--warn) 12%, var(--surface)); color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); }
 .banner.bad { background: color-mix(in srgb, var(--bad) 10%, var(--surface)); color: var(--bad); border: 1px solid color-mix(in srgb, var(--bad) 30%, transparent); }
 .banner .btn { margin-left: auto; }
+
+/* ---------- Weather ---------- */
+.weather { display: grid; grid-template-columns: 1fr 1.5fr 1.1fr; overflow: hidden; margin-bottom: 18px; }
+.weather > div { padding: 20px 24px; min-width: 0; }
+.weather > div + div { border-left: 1px solid var(--border); }
+.wx-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.wx-loc { border: 0; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 560; display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; min-width: 0; }
+.wx-loc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wx-loc svg { width: 14px; height: 14px; flex: none; }
+.wx-loc:hover { color: var(--accent); }
+.wx-main { display: flex; align-items: center; gap: 12px; }
+.wx-main > svg { width: 44px; height: 44px; color: var(--muted); flex: none; }
+.weather .temp-big { font-size: 48px; }
+.weather .temp-big sup { font-size: 20px; top: 5px; }
+.wx-desc { color: var(--muted); font-size: 13.5px; margin: 6px 0 12px; }
+.wx-desc b { color: var(--text); font-weight: 650; }
+/* Next hours: three rows on one column grid (hour/icon/temp, trend curve, rain). The hours share
+   the width, no scrolling; phones show 6 instead of 8 (wxHourCount). Hovering a column
+   highlights it and marks its point on the curve. */
+.wx-hours { display: flex; flex-direction: column; justify-content: center; position: relative; }
+.wx-row { display: flex; }
+.wx-row > div { flex: 1 1 0; min-width: 0; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wx-cols { position: absolute; inset: 20px 24px; /* = the column padding */ display: flex; pointer-events: none; }
+.wx-cols > div { flex: 1 1 0; border-radius: 12px; transition: background .12s; }
+.wx-cols > div.on { background: var(--surface-2); }
+.wx-h { display: grid; justify-items: center; gap: 6px; padding-top: 4px; position: relative; }
+.wx-h .t { font-size: 12px; color: var(--muted); font-weight: 600; }
+.wx-h svg { width: 22px; height: 22px; color: var(--muted); }
+.wx-h .v { font-weight: 650; }
+.wx-trend { position: relative; height: 40px; margin: 6px 0 2px; }
+.wx-trend svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.wx-trend .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.wx-trend .area { fill: var(--accent); opacity: .1; }
+.wx-dot { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface); pointer-events: none; display: none; }
+.wx-dot.on { display: block; }
+.wx-rain > div { font-size: 11.5px; color: var(--cool); font-weight: 600; min-height: 14px; position: relative; }
+.wx-days { display: grid; gap: 10px; align-content: center; }
+.wx-day { display: grid; grid-template-columns: 22px 1fr auto; gap: 4px 10px; align-items: center; }
+.wx-day > svg { width: 22px; height: 22px; color: var(--muted); grid-row: span 2; }
+.wx-day .n { font-weight: 650; }
+.wx-day .mm { font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
+.wx-day .d { color: var(--muted); font-size: 12.5px; grid-column: 2 / 4; display: flex; gap: 10px; flex-wrap: wrap; }
+.uv { font-weight: 650; }
+.uv-0 { color: var(--ok); } .uv-1 { color: var(--dry); } .uv-2 { color: var(--heat); } .uv-3 { color: var(--bad); } .uv-4 { color: var(--auto); }
+.wx-setup { display: flex; align-items: center; gap: 14px 18px; flex-wrap: wrap; padding: 16px 20px; margin-bottom: 18px; }
+.wx-setup > svg { width: 26px; height: 26px; color: var(--accent); flex: none; }
+.wx-setup .txt { flex: 1 1 220px; }
+.wx-setup .wx-find { flex: 1 1 320px; }
+.wx-setup .txt b { display: block; }
+.wx-setup .txt span { color: var(--muted); font-size: 13px; }
+.wx-form { display: flex; gap: 8px; flex-wrap: wrap; }
+.wx-form input { width: 190px; }
+.wx-pick { display: grid; gap: 6px; width: 100%; margin-top: 10px; }
+.wx-pick:empty { display: none; }
+.wx-pick button { text-align: left; border: 1px solid var(--border); background: var(--surface); border-radius: 11px; padding: 9px 12px; display: flex; align-items: center; gap: 10px; font-weight: 550; }
+.wx-pick button:hover, .wx-pick button:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
+.wx-pick button svg { width: 16px; height: 16px; color: var(--muted); flex: none; }
+.wx-pick .none { color: var(--muted); font-size: 13px; }
+.wx-note { color: var(--muted); font-size: 13px; margin-bottom: 18px; display: flex; align-items: center; gap: 8px; }
+.wx-note svg { width: 16px; height: 16px; }
 
 /* ---------- Zones ---------- */
 .zones { display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); gap: 16px; }
@@ -264,6 +346,8 @@ input[type=range]:disabled { opacity: .4; cursor: not-allowed; filter: grayscale
 body.signed-out .tabs, body.signed-out .account, body.signed-out #refresh { display: none; }
 
 @media (max-width: 960px) {
+  .weather { grid-template-columns: 1fr 1fr; }
+  .weather > .wx-hours { grid-column: 1 / -1; grid-row: 2; border-left: 0 !important; border-top: 1px solid var(--border); }
   .hero { grid-template-columns: 1fr 1fr; }
   .hero > .controls { grid-column: 1 / -1; border-left: 0 !important; border-top: 1px solid var(--border); }
   .sched { grid-template-columns: auto 1fr auto; }
@@ -280,6 +364,12 @@ body.signed-out .tabs, body.signed-out .account, body.signed-out #refresh { disp
   .banner { flex-wrap: wrap; }
   .hero { grid-template-columns: 1fr; }
   .hero > div + div { border-left: 0; border-top: 1px solid var(--border); }
+  .weather { grid-template-columns: 1fr; }
+  .weather > div { padding: 16px 18px; }
+  .weather > div + div { border-left: 0; border-top: 1px solid var(--border); }
+  .weather > .wx-hours { grid-row: auto; }
+  .wx-form input { flex: 1; width: auto; min-width: 0; } .wx-form { width: 100%; flex-wrap: nowrap; }
+  .wx-cols { inset: 16px 18px; }
   .temp-big { font-size: 54px; }
   .grid2 { grid-template-columns: 1fr; }
   .sched { grid-template-columns: auto 1fr; } .sched .times, .sched .days, .sched-actions { grid-column: 1 / -1; }
@@ -351,6 +441,12 @@ const ICONS = {
   lock: '<rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  cloud: '<path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.4 1.6A3.3 3.3 0 0 0 7 18z"/>',
+  cloudSun: '<path d="M9 4.5V3M4.2 6.2l-1-1M3 11H1.5M13.8 6.2l1-1"/><path d="M5.3 12.2A4.5 4.5 0 0 1 13.4 8"/><path d="M9 20h8.5a3.5 3.5 0 0 0 .4-7 5 5 0 0 0-9.6 1.4A2.8 2.8 0 0 0 9 20z"/>',
+  rain: '<path d="M7 15h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.4 1.6A3.3 3.3 0 0 0 7 15z"/><path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3"/>',
+  storm: '<path d="M7 14h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.4 1.6A3.3 3.3 0 0 0 7 14z"/><path d="M12.5 14l-2.5 4h4l-2.5 4"/>',
+  fog: '<path d="M7 12h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.4 1.6A3.3 3.3 0 0 0 7 12z"/><path d="M4 16h16M6 20h12"/>',
+  pin: '<path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
 };
 function icon(name, cls = "") {
   return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
@@ -400,7 +496,7 @@ function fanChoices(current) {
 /* ============================================================
    State & API
    ============================================================ */
-const state = { system: null, zones: null, schedules: null, settings: null, tab: "climate", lastOk: null, busy: 0, authed: false };
+const state = { system: null, zones: null, schedules: null, settings: null, tab: "climate", lastOk: null, busy: 0, authed: false, weather: undefined, weatherAt: 0 };
 class AuthRequired extends Error {}
 const pending = {}; // debounced setpoint changes
 
@@ -496,7 +592,26 @@ async function loadSchedules() {
   state.schedules = schedules;
 }
 async function loadSettings() { state.settings = await api("GET", "settings"); }
-async function refresh() {
+/* Weather loads on its own, so a slow weather service never holds up the controls.
+   The server caches it for 10 minutes; the page asks at most every 5 (or when forced). */
+const WEATHER_EVERY = 5 * 60 * 1000;
+async function loadWeather(force = false) {
+  // Without weather to show (not set yet, loading, an error) check on every refresh; the
+  // server answers those without asking the weather service each time.
+  const have = state.weather && state.weather.weather;
+  if (!force && have && Date.now() - state.weatherAt < WEATHER_EVERY) return;
+  state.weatherAt = Date.now();
+  try { state.weather = await api("GET", "weather"); }
+  catch (e) {
+    if (e instanceof AuthRequired) { state.weatherAt = 0; return; }
+    state.weather = { weather: null, error: e.message };
+  }
+  if (state.tab === "climate" && state.authed && !modalEl && !typingPlace()) renderClimate();
+}
+/* Don't redraw while someone is typing a suburb or picking a match in the weather setup card. */
+const typingPlace = () => !!(document.activeElement && document.activeElement.closest("[data-wx-form], [data-wx-pick]"));
+async function refresh(force = false) {
+  if (state.tab === "climate") loadWeather(force);
   try {
     if (state.tab === "climate") await loadClimate();
     if (state.tab === "schedules") await loadSchedules();
@@ -537,7 +652,7 @@ function renderClimate() {
   if (warning) banners += `<div class="banner warn">${icon("filter")}<span>${warning === "filter" ? "Filter needs cleaning" : "Warning: " + esc(warning)}</span>${warning === "filter" ? `<button class="btn sm" data-action="reset-filter">Mark as cleaned</button>` : ""}</div>`;
   if (acErr && acErr !== "OK") banners += `<div class="banner bad">${icon("alert")}<span>AC unit reports error <b>${esc(acErr)}</b></span></div>`;
 
-  root.innerHTML = `${banners}
+  root.innerHTML = `${banners}${weatherCard()}
   <div class="card hero" style="--mode-c: var(--${mode.id})">
     <div class="power">
       <button class="power-btn ${on ? "on" : ""}" data-action="power" aria-pressed="${on}" aria-label="Turn air conditioning ${on ? "off" : "on"}">${icon("power")}</button>
@@ -577,6 +692,187 @@ function renderClimate() {
   <div class="section-head"><h2>Zones</h2><span class="sub">${state.zones.filter(z => z.Mode !== 2).length} of ${state.zones.length} open</span></div>
   <div class="zones">${sortedZones(state.zones).map(zoneCard).join("")}</div>`;
 }
+
+/* ---------- Weather ---------- */
+function wxIcon(code, day = true) {
+  if (code <= 1) return icon(day ? "sun" : "moon");
+  if (code === 2) return icon(day ? "cloudSun" : "cloud");
+  if (code === 3) return icon("cloud");
+  if (code === 45 || code === 48) return icon("fog");
+  if (code >= 95) return icon("storm");
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return icon("snow");
+  return icon("rain");
+}
+const uvClass = uv => "uv uv-" + (uv < 2.5 ? 0 : uv < 5.5 ? 1 : uv < 7.5 ? 2 : uv < 10.5 ? 3 : 4);
+const hourLabel = t => { const h = +t.slice(11, 13); return h === 0 ? "12am" : h < 12 ? h + "am" : h === 12 ? "12pm" : (h - 12) + "pm"; };
+const clockLabel = t => { const h = +t.slice(11, 13); return `${h % 12 || 12}:${t.slice(14, 16)}${h < 12 ? "am" : "pm"}`; };
+function dayLabel(i, date) {
+  if (i === 0) return "Today";
+  if (i === 1) return "Tomorrow";
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "long" });
+}
+
+function weatherCard() {
+  const p = state.weather;
+  if (p === undefined) return `<div class="skeleton" style="height:150px;margin-bottom:18px"></div>`;
+  if (!p || p.off) return "";
+  if (!p.weather && p.needs_location) {
+    return `<div class="card wx-setup">${icon("pin")}
+      <div class="txt"><b>Where is your iZone system?</b><span>Type the suburb or town and pick the closest match, to show the local weather.</span></div>
+      <div class="wx-find">${wxLocationControls()}</div></div>`;
+  }
+  if (!p.weather && p.loading) return `<div class="skeleton" style="height:150px;margin-bottom:18px"></div>`;
+  if (!p.weather) return `<div class="wx-note">${icon("alert")}<span>Weather unavailable: ${esc(p.error || "unknown error")}</span></div>`;
+  const w = p.weather, c = w.current, loc = w.location;
+  const hrs = w.hourly.slice(1, 1 + wxHourCount());
+  const hours = `<div class="wx-cols">${hrs.map(() => "<div></div>").join("")}</div>
+    <div class="wx-row">${hrs.map(h => `<div class="wx-h" title="${esc(h.desc)}${h.rain_chance ? ", " + Math.round(h.rain_chance) + "% chance of rain" : ""}">
+      <div class="t">${hourLabel(h.time)}</div>${wxIcon(h.code, h.is_day)}<div class="v">${Math.round(h.temp)}°</div></div>`).join("")}</div>
+    ${wxTrend(hrs.map(h => h.temp))}
+    <div class="wx-row wx-rain">${hrs.map(h => `<div>${h.rain_chance >= 20 ? Math.round(h.rain_chance) + "%" : ""}</div>`).join("")}</div>`;
+  const days = w.daily.slice(0, 3).map((d, i) => `<div class="wx-day">${wxIcon(d.code)}
+      <span class="n">${dayLabel(i, d.date)}</span><span class="mm">${Math.round(d.min)}–${Math.round(d.max)}°</span>
+      <div class="d"><span>${esc(d.desc)}</span><span class="${uvClass(d.uv_max)}">UV ${Math.round(d.uv_max)}</span>${d.rain_chance >= 10 ? `<span style="color:var(--cool)">Rain ${Math.round(d.rain_chance)}%</span>` : ""}${i === 0 ? `<span>Sunset ${clockLabel(d.sunset)}</span>` : ""}</div></div>`).join("");
+  return `<div class="card weather">
+    <div>
+      <div class="wx-head"><span class="kicker">Outside</span>
+        <button class="wx-loc" data-action="wx-edit" title="Change weather location">${icon("pin")}<span>${esc(loc.name)}</span></button></div>
+      <div class="wx-main">${wxIcon(c.code, c.is_day)}<div class="temp-big">${c.temp.toFixed(1)}<sup>°C</sup></div></div>
+      <div class="wx-desc"><b>${esc(c.desc)}</b> · feels ${Math.round(c.feels_like)}°</div>
+      <div class="meta">
+        <span class="chip" title="UV index now"><span class="${uvClass(c.uv)}">UV ${Math.round(c.uv)}</span>${esc(c.uv_label)}</span>
+        <span class="chip" title="Humidity">${icon("drop")}${Math.round(c.humidity)}%</span>
+        <span class="chip" title="Wind">${icon("wind")}${Math.round(c.wind_kmh)} km/h</span>
+      </div>
+    </div>
+    <div class="wx-hours" aria-label="Next hours">${hours}</div>
+    <div class="wx-days">${days}</div>
+  </div>`;
+}
+
+/* 6 hours on phones, 8 otherwise; re-drawn when the window crosses that width. */
+const narrowWx = window.matchMedia("(max-width: 640px)");
+const wxHourCount = () => narrowWx.matches ? 6 : 8;
+narrowWx.addEventListener("change", () => { if (state.authed && state.tab === "climate" && !modalEl) renderClimate(); });
+
+/* Temperature trend for the next hours: a smooth curve (monotone, so it never bulges past the
+   real values) with a faint wash, one point under each hour. No axis: the values are printed
+   right above. The vertical range is at least 4°C, so a half-degree wobble stays flat. */
+const WX_H = 40, WX_PAD = 5;
+function wxPoints(temps) {
+  const n = temps.length, lo0 = Math.min(...temps), hi0 = Math.max(...temps);
+  const mid = (lo0 + hi0) / 2, span = Math.max(4, hi0 - lo0);
+  const lo = mid - span / 2;
+  return temps.map((t, i) => [(i + 0.5) * 100, WX_PAD + (1 - (t - lo) / span) * (WX_H - 2 * WX_PAD)]);
+}
+function smoothPath(pts) {
+  // Fritsch–Carlson monotone cubic: no overshoot between points.
+  const n = pts.length;
+  if (n < 2) return "";
+  const dx = [], m = [], tan = [];
+  for (let i = 0; i < n - 1; i++) { dx.push(pts[i + 1][0] - pts[i][0]); m.push((pts[i + 1][1] - pts[i][1]) / dx[i]); }
+  tan.push(m[0]);
+  for (let i = 1; i < n - 1; i++) tan.push(m[i - 1] * m[i] <= 0 ? 0 : (m[i - 1] + m[i]) / 2);
+  tan.push(m[n - 2]);
+  for (let i = 0; i < n - 1; i++) {
+    if (m[i] === 0) { tan[i] = tan[i + 1] = 0; continue; }
+    const a = tan[i] / m[i], b = tan[i + 1] / m[i], h = a * a + b * b;
+    if (h > 9) { const k = 3 / Math.sqrt(h); tan[i] = k * a * m[i]; tan[i + 1] = k * b * m[i]; }
+  }
+  let d = `M${pts[0][0]},${pts[0][1].toFixed(2)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], c = dx[i] / 3;
+    d += `C${(x0 + c).toFixed(2)},${(y0 + c * tan[i]).toFixed(2)} ${(x1 - c).toFixed(2)},${(y1 - c * tan[i + 1]).toFixed(2)} ${x1},${y1.toFixed(2)}`;
+  }
+  return d;
+}
+function wxTrend(temps) {
+  if (temps.length < 2) return "";
+  const pts = wxPoints(temps), line = smoothPath(pts), w = temps.length * 100;
+  const area = `${line}L${pts[pts.length - 1][0]},${WX_H}L${pts[0][0]},${WX_H}Z`;
+  // preserveAspectRatio="none" stretches the curve to the column width; non-scaling-stroke keeps
+  // the line 2px. The hover dot is HTML (positioned in %), so it stays round.
+  return `<div class="wx-trend" aria-hidden="true">
+    <svg viewBox="0 0 ${w} ${WX_H}" preserveAspectRatio="none"><path class="area" d="${area}"/><path class="line" d="${line}" vector-effect="non-scaling-stroke"/></svg>
+    <span class="wx-dot" data-pts="${pts.map(([x, y]) => `${(x / w * 100).toFixed(2)},${(y / WX_H * 100).toFixed(2)}`).join(" ")}"></span></div>`;
+}
+
+/* Hover anywhere over the hours (time, curve or rain): highlight that column and mark its point. */
+function wxHover(e) {
+  const box = e.target.closest(".wx-hours");
+  if (!box) return;
+  const cols = [...box.querySelectorAll(".wx-cols > div")], dot = box.querySelector(".wx-dot");
+  if (!cols.length || !dot) return;
+  const r = box.querySelector(".wx-row").getBoundingClientRect();
+  const i = e.type === "pointerleave" ? -1 : Math.floor((e.clientX - r.left) / r.width * cols.length);
+  cols.forEach((c, k) => c.classList.toggle("on", k === i));
+  const pts = dot.dataset.pts.split(" ");
+  if (i < 0 || i >= pts.length) { dot.classList.remove("on"); return; }
+  const [x, y] = pts[i].split(",");
+  dot.style.left = x + "%"; dot.style.top = y + "%"; dot.classList.add("on");
+}
+document.addEventListener("pointermove", e => { if (e.target.closest && e.target.closest(".wx-hours")) wxHover(e); });
+document.addEventListener("pointerout", e => {
+  const box = e.target.closest && e.target.closest(".wx-hours");
+  if (box && !box.contains(e.relatedTarget)) wxHover({ type: "pointerleave", target: box });
+});
+
+function wxLocationControls() {
+  return `<form class="wx-form" data-wx-form>
+    <input type="text" name="place" placeholder="Suburb or town" maxlength="100" aria-label="Suburb or town" required>
+    <button class="btn primary" type="submit">Search</button>
+  </form><div class="wx-pick" data-wx-pick aria-live="polite"></div>`;
+}
+
+let wxMatches = [];
+async function searchPlaces(form) {
+  const q = form.querySelector("input[name=place]").value.trim();
+  const list = form.parentElement.querySelector("[data-wx-pick]");
+  const btn = form.querySelector("button[type=submit]");
+  if (!q) return;
+  btn.disabled = true;
+  let r;
+  // Not run(): on failure it re-draws the page, which would wipe what was typed.
+  try { r = await api("POST", "weather/search", { q }); }
+  catch (e) { if (!(e instanceof AuthRequired)) toast(e.message, false); return; }
+  finally { btn.disabled = false; }
+  wxMatches = r;
+  list.innerHTML = r.length
+    ? `<div class="hint">Closest matches. Pick one:</div>` + r.map((c, i) => `<button type="button" data-action="wx-pick" data-i="${i}">${icon("pin")}<span>${esc(c.label)}</span></button>`).join("")
+    : `<div class="none">No place called “${esc(q)}” was found. Try a nearby suburb or town.</div>`;
+  const first = list.querySelector("button");
+  if (first) first.focus();
+}
+
+async function saveWeatherLocation(body, okMsg) {
+  let r;
+  try { r = await api("POST", "weather/location", body); }
+  catch (e) { if (!(e instanceof AuthRequired)) toast(e.message, false); return false; }
+  state.weather = r; state.weatherAt = Date.now();
+  closeModal(); renderClimate();
+  toast(r.weather ? `${okMsg}: ${r.weather.location.name}` : okMsg);
+  return true;
+}
+
+function weatherDialog() {
+  const p = state.weather || {}, loc = p.weather && p.weather.location;
+  const where = loc ? `Showing weather for <b>${esc(loc.name)}</b>.` : "";
+  const body = p.locked_by
+    ? `<div class="muted">${where} This is set in ${esc(p.locked_by)}; change it there.</div>`
+    : `<div class="muted" style="margin-bottom:14px">${where} Type the suburb or town where your iZone system is, then pick the closest match. It's used on every device and by <code>izone weather</code>.</div>
+       ${wxLocationControls()}
+       ${loc && loc.source === "saved" ? `<button class="btn ghost" style="margin-top:12px" data-action="wx-clear">Forget saved location</button>` : ""}`;
+  openModal(`${modalHead("Weather location")}<div class="modal-body">${body}</div>
+    <div class="modal-foot"><span class="hint" style="margin-right:auto">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo.com</a></span><button class="btn" data-action="modal-close">Close</button></div>`, true);
+}
+
+document.addEventListener("submit", async e => {
+  const f = e.target.closest("[data-wx-form]");
+  if (!f) return;
+  e.preventDefault();
+  await searchPlaces(f);
+});
 
 function zoneCard(z) {
   const zm = ZONE_MODES[z.Mode] || { id: "?", label: "Mode " + z.Mode, color: "var(--muted)" };
@@ -858,6 +1154,16 @@ document.addEventListener("click", async e => {
   const s = state.system;
   if (a === "modal-close") return closeModal();
   if (a === "change-password") return passwordDialog();
+  if (a === "wx-edit") return weatherDialog();
+  if (a === "wx-pick") {
+    const c = wxMatches[+t.dataset.i];
+    if (!c) return;
+    t.disabled = true;
+    await saveWeatherLocation({ latitude: c.latitude, longitude: c.longitude, name: c.name }, "Weather location saved");
+    t.disabled = false;
+    return;
+  }
+  if (a === "wx-clear") return saveWeatherLocation({ clear: true }, "Saved weather location removed");
   if (a === "sign-out") {
     await run(() => api("POST", "auth/logout", {}));
     return showAuth("login", "You've been signed out.");
@@ -978,7 +1284,7 @@ function showTab(tab) {
   refresh();
 }
 document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
-document.getElementById("refresh").addEventListener("click", () => refresh());
+document.getElementById("refresh").addEventListener("click", () => refresh(true));
 document.getElementById("home").addEventListener("click", () => { if (state.authed) { closeModal(); showTab("climate"); window.scrollTo({ top: 0 }); } });
 
 /* Theme button: System -> Light -> Dark (saved in this browser) */
@@ -1006,7 +1312,7 @@ window.addEventListener("hashchange", () => {
 
 setInterval(() => {
   updateConnText();
-  const editing = modalEl || Object.keys(pending).length || state.busy;
+  const editing = modalEl || Object.keys(pending).length || state.busy || typingPlace();
   if (state.authed && !document.hidden && !editing && state.tab === "climate") refresh();
 }, 15000);
 setInterval(() => updateConnText(), 5000);

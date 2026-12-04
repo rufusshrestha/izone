@@ -20,6 +20,7 @@ A comprehensive command-line interface for controlling Airstream iZone air condi
   - [System Configuration](#system-configuration)
   - [Coolbreeze Evaporative Cooling](#coolbreeze-evaporative-cooling)
   - [Ventilation Control](#ventilation-control)
+  - [Weather](#weather)
 - [Web UI](#web-ui)
 - [Examples](#examples)
 - [Zone Configuration](#zone-configuration)
@@ -33,6 +34,7 @@ A comprehensive command-line interface for controlling Airstream iZone air condi
 - **Advanced Configuration**: Economy lock, filter warnings, damper control, static pressure
 - **Coolbreeze Integration**: Complete control of evaporative cooling systems (17 commands)
 - **Ventilation Control**: Air quality management (RH, VOCs, eCO2)
+- **Local Weather**: Temperature, UV index, the next hours and the next days (Open-Meteo, no API key)
 - **Zone Configuration**: Balance control, sensor calibration, bypass modes, area settings
 - **Formatted Output**: Clean, color-coded box-style output for all commands
 
@@ -94,6 +96,10 @@ EOF
 # iZone Configuration File
 # Set your iZone controller IP address (including http://)
 izone_ip = "http://192.168.1.50"
+
+# Optional: weather location. A suburb or town, "<latitude>,<longitude>", or "off".
+# Leave it out to pick the location on first run instead (see Weather).
+# weather_location = "Springfield, NSW"
 ```
 
 ### Zone Name Configuration
@@ -559,6 +565,32 @@ izone ventilation set-use-eco2-control true
 izone vent set-use-eco2-control false
 ```
 
+### Weather
+
+Current weather, UV index, the next hours and the next days for where your iZone system is.
+The web UI shows the same thing in a card at the top of the Climate tab.
+
+```bash
+izone weather                        # now, the next 6 hours, today and tomorrow
+izone weather --hours 11             # more hours
+izone weather set-location Springfield   # pick from the closest matches
+izone weather clear-location         # forget it (you'll be asked again)
+izone -v weather                     # raw JSON
+```
+
+The location is never guessed from your IP address (that's wrong on a VPN). The first time,
+`izone weather` (or the web UI's weather card) asks for your suburb or town and offers the
+closest matches, with places in your own country and time zone first. Add a qualifier to
+narrow it down, e.g. `Springfield, QLD`. The choice is saved in
+`~/.config/izone/weather-location.json` and shared by the CLI and the web UI on the same computer.
+
+To set it instead of picking (also locks it in the web UI), use `weather_location` in the config
+file or the `IZONE_WEATHER_LOCATION` environment variable: a place name,
+`"<latitude>,<longitude>"`, or `"off"` to turn weather off.
+
+Weather data comes from [Open-Meteo](https://open-meteo.com/) (free, no account). Only the
+place name you search for and the saved coordinates (rounded to about 1 km) are sent to it.
+
 ## Web UI
 
 `izone web` runs a web app for everything the CLI does: power, mode, fan, setpoints and
@@ -624,6 +656,7 @@ The easiest way is [`just`](https://github.com/casey/just) (`brew install just`)
 
 ```bash
 just up        # asks for anything missing (controller address, port), then starts it; choose a password in the browser
+just fresh     # start over: remove the container and data volume (password, weather location), rebuild, start
 just logs      # follow the logs
 just clean     # remove everything: container, image, data volume, .env, local web data, target/
 just           # list all tasks

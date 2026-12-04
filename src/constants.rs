@@ -14,6 +14,35 @@ pub const COMMAND_URL_SUFFIX: &str = "/iZoneCommandV2";
 #[derive(Deserialize, Debug)]
 pub struct Config {
     pub izone_ip: Option<String>,
+    /// "auto" (default), "off", "<lat>,<lon>" or a place name. See weather.rs.
+    pub weather_location: Option<String>,
+}
+
+/// Config file locations, in priority order.
+fn config_paths() -> Vec<PathBuf> {
+    vec![
+        // 1. ~/.config/izone/config.toml (XDG standard)
+        dirs::config_dir().map(|p| p.join("izone").join("config.toml")),
+        // 2. ./izone.toml (current directory)
+        Some(PathBuf::from("izone.toml")),
+        // 3. ~/.izone.toml (home directory)
+        dirs::home_dir().map(|p| p.join(".izone.toml")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The weather location setting and where it's set: IZONE_WEATHER_LOCATION, else
+/// `weather_location` in the config file in use. None = not set.
+pub fn weather_location_setting() -> Option<(String, String)> {
+    if let Ok(v) = std::env::var("IZONE_WEATHER_LOCATION") {
+        return Some((v, "the IZONE_WEATHER_LOCATION environment variable".into()));
+    }
+    let path = config_paths().into_iter().find(|p| p.exists())?;
+    // load_config() already reports a broken config file; don't fail twice.
+    let v = toml::from_str::<Config>(&fs::read_to_string(&path).ok()?).ok()?.weather_location?;
+    Some((v, path.display().to_string()))
 }
 
 // Load configuration from file
@@ -26,26 +55,9 @@ pub fn load_config() -> String {
             std::process::exit(1);
         });
     }
-    // Try config locations in order of priority
-    let config_paths = vec![
-        // 1. ~/.config/izone/config.toml (XDG standard)
-        dirs::config_dir().map(|mut p| {
-            p.push("izone");
-            p.push("config.toml");
-            p
-        }),
-        // 2. ./izone.toml (current directory)
-        Some(PathBuf::from("izone.toml")),
-        // 3. ~/.izone.toml (home directory)
-        dirs::home_dir().map(|mut p| {
-            p.push(".izone.toml");
-            p
-        }),
-    ];
-
     // Use the first config file found. If it exists but is broken, fail loudly rather than
     // silently falling back to the default IP (which could be someone else's device).
-    for path in config_paths.into_iter().flatten() {
+    for path in config_paths() {
         if !path.exists() {
             continue;
         }

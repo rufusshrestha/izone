@@ -10,3 +10,7 @@
 
 # iZone controller IP address (including http://)
 izone_ip = "http://192.168.1.50"
+
+# Optional: weather location for `izone weather` and the web UI.
+# A suburb or town, "<latitude>,<longitude>", or "off". Leave it out to pick it on first run.
+# weather_location = "Springfield, NSW"

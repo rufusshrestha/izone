@@ -1,6 +1,7 @@
 # iZone: common tasks. Run `just` to list them.
 #
 #   just up          set up anything missing (controller address, port), then start the web UI in Docker
+#   just fresh       start over: remove the container and data volume (password, weather location), rebuild, start
 #   just clean       remove everything: container, image, data volume (web password), .env, local web data, build output
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
@@ -13,6 +14,19 @@ default:
 up: _ensure-env
     docker compose up -d --build
     @just _wait
+
+# Start over in Docker: remove the container and its data volume (web password, weather location), then rebuild and start
+fresh: _ensure-env
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "This removes the izone-web container and its data volume: your web password and saved weather location."
+    echo "Then it rebuilds from the current code and starts again (you'll choose a new password in the browser)."
+    read -rp "Continue? [y/N] " ok
+    [[ "$ok" =~ ^[Yy]([Ee][Ss])?$ ]] || { echo "Cancelled. Nothing was removed."; exit 0; }
+    # -v removes the project's named volume (izone_izone-data), whatever the project is called.
+    docker compose down -v
+    docker compose up -d --build
+    just _wait
 
 # Set the controller address and web port (saved in .env, which docker compose reads)
 configure:

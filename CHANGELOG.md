@@ -5,6 +5,26 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.3.0] - 2026-12-05
+
+### Added
+- Local weather: current temperature, feels-like, UV index, humidity and wind, the next
+  hours, and today/tomorrow (min–max, UV, chance of rain, sunrise/sunset), from Open-Meteo
+  (free, no API key).
+  - CLI: `izone weather` (`w`), `--hours`, `set-location`, `clear-location`.
+  - Web UI: weather card at the top of the Climate tab, with a location picker and a
+    temperature trend curve under the next hours (hover an hour to highlight it).
+- The weather location is set by hand once (the controller doesn't move): on first run you
+  type a suburb or town and pick from the closest matches, ranked with places in your own
+  country and time zone first. It's never guessed from the IP address (wrong on a VPN).
+  `weather_location` in the config file or `IZONE_WEATHER_LOCATION` sets (and locks) it;
+  `"off"` turns weather off.
+- `just fresh`: start over in Docker (removes the container and its data volume, then
+  rebuilds and starts), after asking to confirm.
+
+### Changed
+- Web UI: buttons rise on hover and press in when clicked.
+
 ## [1.2.0] - 2026-12-04
 
 ### Changed
