@@ -12,6 +12,7 @@ mod commands;
 mod constants;
 mod helpers;
 mod models;
+mod solar;
 mod weather;
 mod web;
 mod web_auth;
@@ -67,6 +68,9 @@ enum Commands {
     /// Ventilation system control (ventilation|vent)
     #[clap(name = "ventilation", alias = "vent")]
     Ventilation(VentilationArgs),
+    /// Show live solar data from a Fronius inverter. (solar|pv)
+    #[clap(name = "solar", alias = "pv")]
+    Solar(SolarArgs),
     /// Show local weather: now, the next hours, today and tomorrow. (weather|w)
     #[clap(name = "weather", alias = "w")]
     Weather(WeatherArgs),
@@ -316,6 +320,30 @@ struct WebArgs {
     /// Defaults to running the web server.
     #[command(subcommand)]
     action: Option<WebAction>,
+}
+
+#[derive(Args, Debug)]
+struct SolarArgs {
+    /// Keep refreshing every SECONDS (default 5).
+    #[arg(short, long, value_name = "SECONDS", num_args = 0..=1, default_missing_value = "5",
+          value_parser = clap::value_parser!(u64).range(1..=3600))]
+    watch: Option<u64>,
+    /// Defaults to showing the solar data.
+    #[command(subcommand)]
+    action: Option<SolarAction>,
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum SolarAction {
+    /// Save the inverter's address (tested first), e.g. 192.168.1.60.
+    #[clap(name = "set-address")]
+    SetAddress {
+        #[arg(help = "e.g. 192.168.1.60 or fronius.local")]
+        address: String,
+    },
+    /// Forget the saved inverter address.
+    #[clap(name = "clear-address")]
+    ClearAddress,
 }
 
 #[derive(Args, Debug)]
@@ -788,6 +816,11 @@ fn main() {
         Commands::Off => {
             system::turn_off_ac(&client);
         }
+        Commands::Solar(args) => match args.action {
+            None => solar::show(args.watch),
+            Some(SolarAction::SetAddress { address }) => solar::cli_set_address(&address),
+            Some(SolarAction::ClearAddress) => solar::cli_clear_address(),
+        },
         Commands::Weather(args) => match args.action {
             None => weather::show(&client, args.hours as usize),
             Some(WeatherAction::SetLocation { place }) => weather::cli_set_location(&client, &place.join(" ")),

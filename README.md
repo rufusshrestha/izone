@@ -22,6 +22,7 @@ A comprehensive command-line interface for controlling Airstream iZone air condi
   - [Ventilation Control](#ventilation-control)
   - [Weather](#weather)
 - [Web UI](#web-ui)
+  - [Solar](#solar)
 - [Examples](#examples)
 - [Zone Configuration](#zone-configuration)
 - [Troubleshooting](#troubleshooting)
@@ -35,6 +36,7 @@ A comprehensive command-line interface for controlling Airstream iZone air condi
 - **Coolbreeze Integration**: Complete control of evaporative cooling systems (17 commands)
 - **Ventilation Control**: Air quality management (RH, VOCs, eCO2)
 - **Local Weather**: Temperature, UV index, the next hours and the next days (Open-Meteo, no API key)
+- **Solar (web UI)**: Live production, home use, grid import/export and battery from a Fronius inverter
 - **Zone Configuration**: Balance control, sensor calibration, bypass modes, area settings
 - **Formatted Output**: Clean, color-coded box-style output for all commands
 
@@ -100,6 +102,10 @@ izone_ip = "http://192.168.1.50"
 # Optional: weather location. A suburb or town, "<latitude>,<longitude>", or "off".
 # Leave it out to pick the location on first run instead (see Weather).
 # weather_location = "Springfield, NSW"
+
+# Optional: Fronius inverter address for the web UI's solar card.
+# Leave it out to set it in the web UI instead.
+# solar_ip = "192.168.1.60"
 ```
 
 ### Zone Name Configuration
@@ -601,6 +607,30 @@ light/dark mode.
 izone web                      # http://localhost:8080 (this computer only)
 izone web --host 0.0.0.0       # reachable from your network / VPN
 izone web --port 9000
+```
+
+### Solar
+
+The Climate tab shows live data from a Fronius inverter: solar production, home use, grid
+import/export, battery (if there is one), energy generated today, self-consumption and
+autonomy. izone reads the inverter's Solar API directly (`GetPowerFlowRealtimeData`), so
+the separate `solar` tool doesn't need to run. The Solar API must be turned on in the
+inverter's settings.
+
+Until an address is set, the card shows **Solar not configured** with an address box
+(the `solar` tool's default, `192.168.1.60`, is shown as a suggestion; nothing is
+contacted until you press Connect). The address is tested before it's saved. To set it
+in configuration instead (this also locks it in the web UI), use `solar_ip` in the config
+file or the `IZONE_SOLAR_IP` environment variable.
+
+The same data is available in the terminal:
+
+```bash
+izone solar                          # first run asks for the address (Enter = 192.168.1.60)
+izone solar -w                       # keep refreshing (every 5 s; -w 2 for every 2 s)
+izone solar set-address 192.168.1.60   # tested before it's saved
+izone solar clear-address
+izone -v solar                       # raw JSON
 ```
 
 ### Signing in

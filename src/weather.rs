@@ -166,7 +166,7 @@ fn load_saved() -> Option<Location> {
 }
 
 /// Write a small file readable only by this user (it holds a location).
-fn write_private(path: &PathBuf, text: &str) -> Result<(), String> {
+pub(crate) fn write_private(path: &PathBuf, text: &str) -> Result<(), String> {
     use std::io::Write;
     if let Some(dir) = path.parent() {
         // Same as the web password's folder: private to this user (only affects new folders).
@@ -721,7 +721,7 @@ pub fn show(client: &Client, hours: usize) {
     println!("{}", "Weather data by Open-Meteo.com".dimmed());
 }
 
-fn prompt(question: &str) -> String {
+pub(crate) fn prompt(question: &str) -> String {
     use std::io::Write;
     print!("{}", question);
     let _ = std::io::stdout().flush();

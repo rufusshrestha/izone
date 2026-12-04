@@ -5,6 +5,18 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.4.0] - 2026-12-05
+
+### Added
+- Web UI: solar card on the Climate tab with live data from a Fronius inverter (Solar API
+  v1, read directly from the inverter): production, home use, grid import/export, battery,
+  energy today, self-consumption and autonomy.
+- When no inverter is set, the card shows "Solar not configured" with an address box,
+  suggesting the `solar` tool's default (192.168.1.60). The address is tested before it's
+  saved. `solar_ip` in the config file or `IZONE_SOLAR_IP` sets (and locks) it.
+- CLI: `izone solar` (`pv`) with `--watch`, `set-address` and `clear-address`. The first
+  run in a terminal asks for the address, with 192.168.1.60 as the default answer.
+
 ## [1.3.0] - 2026-12-05
 
 ### Added

@@ -12,6 +12,7 @@ services:
     environment:
       IZONE_IP: ${IZONE_IP:-http://192.168.1.50}   # your iZone controller
       IZONE_WEATHER_LOCATION: ${IZONE_WEATHER_LOCATION:-}   # optional, e.g. "Springfield, NSW"; else pick it in the web UI
+      IZONE_SOLAR_IP: ${IZONE_SOLAR_IP:-}   # optional Fronius inverter, e.g. 192.168.1.60; else set it in the web UI
       TZ: ${TZ:-}   # optional, e.g. Australia/Sydney: ranks weather place matches from your country first
     ports:
       - "${IZONE_WEB_PORT:-8080}:8080"   # use "127.0.0.1:8080:8080" to allow this computer only

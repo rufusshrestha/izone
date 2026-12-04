@@ -16,6 +16,8 @@ pub struct Config {
     pub izone_ip: Option<String>,
     /// "auto" (default), "off", "<lat>,<lon>" or a place name. See weather.rs.
     pub weather_location: Option<String>,
+    /// Fronius inverter address, e.g. "192.168.1.60". See solar.rs.
+    pub solar_ip: Option<String>,
 }
 
 /// Config file locations, in priority order.
@@ -31,6 +33,17 @@ fn config_paths() -> Vec<PathBuf> {
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// The solar inverter address and where it's set: IZONE_SOLAR_IP, else `solar_ip` in the
+/// config file in use. None = not set (an empty value counts as not set).
+pub fn solar_ip_setting() -> Option<(String, String)> {
+    if let Ok(v) = std::env::var("IZONE_SOLAR_IP") {
+        return (!v.trim().is_empty()).then(|| (v, "the IZONE_SOLAR_IP environment variable".into()));
+    }
+    let path = config_paths().into_iter().find(|p| p.exists())?;
+    let v = toml::from_str::<Config>(&fs::read_to_string(&path).ok()?).ok()?.solar_ip?;
+    (!v.trim().is_empty()).then(|| (v, path.display().to_string()))
 }
 
 /// The weather location setting and where it's set: IZONE_WEATHER_LOCATION, else

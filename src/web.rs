@@ -21,6 +21,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::api::{build_client, make_query_request, try_command_request};
 use crate::constants::IZONE_IP;
+use crate::solar;
 use crate::weather;
 use crate::web_auth;
 
@@ -39,6 +40,9 @@ struct Ctx {
     warnings: Mutex<WarningSamples>,
     weather: Mutex<Option<(Instant, weather::Location, Value)>>,
     weather_fetch: Mutex<()>, // one Open-Meteo request at a time
+    solar: Mutex<Option<(Instant, String, Value)>>, // (when, inverter address, reading payload)
+    solar_fetch: Mutex<()>,                         // one inverter request at a time
+    solar_client: Client,
     last_activity: Mutex<Instant>,
     port: u16,
     loopback: bool,
@@ -284,6 +288,9 @@ pub fn run(host: &str, port: u16) {
         warnings: Mutex::new(WarningSamples::default()),
         weather: Mutex::new(None),
         weather_fetch: Mutex::new(()),
+        solar: Mutex::new(None),
+        solar_fetch: Mutex::new(()),
+        solar_client: solar::client(),
         last_activity: Mutex::new(Instant::now() - WARN_ACTIVE_FOR),
         port,
         loopback,
@@ -433,6 +440,16 @@ fn handle(ctx: &Ctx, mut req: Request) {
             return match weather::search(&ctx.client, q) {
                 Ok(c) => respond_json(req, 200, json!({"ok": true, "data": c})),
                 Err(e) => respond_json(req, 400, json!({"ok": false, "error": sentence(&e)})),
+            };
+        }
+        (Method::Get, "/api/solar") => return respond_json(req, 200, json!({"ok": true, "data": get_solar(ctx)})),
+        (Method::Post, "/api/solar/config") => {
+            return match post_solar_config(ctx, &body) {
+                Ok(data) => {
+                    println!("{} {} solar inverter address changed", "✓".green(), path);
+                    respond_json(req, 200, json!({"ok": true, "data": data}))
+                }
+                Err((status, e)) => respond_json(req, status, json!({"ok": false, "error": e})),
             };
         }
         (Method::Post, "/api/weather/location") => {
@@ -801,6 +818,76 @@ fn post_weather_location(ctx: &Ctx, body: &Value) -> ApiResult {
     }
     *ctx.weather.lock().unwrap_or_else(|p| p.into_inner()) = None;
     Ok(get_weather(ctx))
+}
+
+// ----------------------------------------------------------------------------
+// Solar (Fronius inverter; see solar.rs)
+// ----------------------------------------------------------------------------
+
+const SOLAR_TTL: Duration = Duration::from_secs(10);
+
+/// Always "succeeds": {configured, address, locked_by, hint, reading, error, loading}.
+/// Like the weather, never waits on the inverter while holding a lock others need.
+fn get_solar(ctx: &Ctx) -> Value {
+    let locked_by = solar::locked_by();
+    let base = |address: Option<&str>| {
+        json!({"configured": address.is_some(), "address": address.map(|a| a.split("://").nth(1).unwrap_or(a)),
+               "locked_by": locked_by, "hint": solar::ADDRESS_HINT, "reading": null, "error": null, "loading": false})
+    };
+    let address = match solar::address() {
+        Ok(Some(a)) => a,
+        Ok(None) => return base(None),
+        Err(e) => {
+            let mut v = base(None);
+            v["error"] = json!(sentence(&e));
+            return v;
+        }
+    };
+    let cached = |ctx: &Ctx| -> Option<(bool, Value)> {
+        let cache = ctx.solar.lock().unwrap_or_else(|p| p.into_inner());
+        let (at, a, v) = cache.as_ref()?;
+        (*a == address).then(|| (at.elapsed() < SOLAR_TTL, v.clone()))
+    };
+    if let Some((true, v)) = cached(ctx) {
+        return v;
+    }
+    let _fetching = match ctx.solar_fetch.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            return cached(ctx).map(|(_, v)| v).unwrap_or_else(|| {
+                let mut v = base(Some(&address));
+                v["loading"] = json!(true);
+                v
+            });
+        }
+    };
+    if let Some((true, v)) = cached(ctx) {
+        return v;
+    }
+    let mut v = base(Some(&address));
+    match solar::read(&ctx.solar_client, &address) {
+        Ok(r) => v["reading"] = json!(r),
+        Err(e) => v["error"] = json!(sentence(&e)),
+    }
+    *ctx.solar.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), address, v.clone()));
+    v
+}
+
+/// {address: "192.168.1.60"} (tested before saving) or {clear: true}.
+fn post_solar_config(ctx: &Ctx, body: &Value) -> ApiResult {
+    if let Some(from) = solar::locked_by() {
+        return Err((409, format!("The inverter address is set in {}. Change it there.", from)));
+    }
+    if body.get("clear").and_then(Value::as_bool) == Some(true) {
+        solar::forget().map_err(|e| (500, sentence(&e)))?;
+    } else if let Some(a) = body.get("address").and_then(Value::as_str).filter(|a| a.len() <= 200) {
+        solar::connect(&ctx.solar_client, a).map_err(|e| bad(sentence(&e)))?;
+    } else {
+        return Err(bad("Send the inverter address, or clear"));
+    }
+    *ctx.solar.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    Ok(get_solar(ctx))
 }
 
 /// weather.rs errors read like CLI messages ("could not ..."); capitalise them for the UI.

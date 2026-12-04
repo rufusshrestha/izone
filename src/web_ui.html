@@ -239,6 +239,21 @@ label.field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); fon
 .wx-note { color: var(--muted); font-size: 13px; margin-bottom: 18px; display: flex; align-items: center; gap: 8px; }
 .wx-note svg { width: 16px; height: 16px; }
 
+/* ---------- Solar ---------- */
+.solar { padding: 18px 24px; margin-bottom: 18px; display: grid; gap: 14px; }
+.sol-head { display: flex; align-items: center; gap: 12px; }
+.sol-live { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12.5px; font-weight: 560; }
+.sol-head .wx-loc { margin-left: auto; }
+.sol-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.sol-tile { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: var(--surface-2); min-width: 0; }
+.sol-tile > svg { width: 26px; height: 26px; flex: none; color: var(--muted); }
+.sol-tile.pv > svg { color: var(--dry); }
+.sol-tile b { display: block; font-size: 20px; font-weight: 650; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.sol-tile span { color: var(--muted); font-size: 12.5px; font-weight: 560; }
+.sol-foot { color: var(--muted); font-size: 13px; display: flex; gap: 6px 16px; flex-wrap: wrap; }
+.sol-foot b { color: var(--text); font-weight: 650; }
+.wx-note .btn { margin-left: 4px; }
+
 /* ---------- Zones ---------- */
 .zones { display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); gap: 16px; }
 .zone { padding: 18px; display: flex; flex-direction: column; gap: 14px; transition: border-color .2s, box-shadow .2s; position: relative; min-width: 0; }
@@ -446,6 +461,8 @@ const ICONS = {
   rain: '<path d="M7 15h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.4 1.6A3.3 3.3 0 0 0 7 15z"/><path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3"/>',
   storm: '<path d="M7 14h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.4 1.6A3.3 3.3 0 0 0 7 14z"/><path d="M12.5 14l-2.5 4h4l-2.5 4"/>',
   fog: '<path d="M7 12h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.4 1.6A3.3 3.3 0 0 0 7 12z"/><path d="M4 16h16M6 20h12"/>',
+  grid: '<path d="M12 3l-5 18M12 3l5 18M8.5 9h7M7.3 14h9.4M5 21h14"/>',
+  battery: '<rect x="3" y="7" width="16" height="10" rx="2"/><path d="M21 11v2M7 10v4M10.5 10v4"/>',
   pin: '<path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
 };
 function icon(name, cls = "") {
@@ -496,7 +513,7 @@ function fanChoices(current) {
 /* ============================================================
    State & API
    ============================================================ */
-const state = { system: null, zones: null, schedules: null, settings: null, tab: "climate", lastOk: null, busy: 0, authed: false, weather: undefined, weatherAt: 0 };
+const state = { system: null, zones: null, schedules: null, settings: null, tab: "climate", lastOk: null, busy: 0, authed: false, weather: undefined, weatherAt: 0, solar: undefined };
 class AuthRequired extends Error {}
 const pending = {}; // debounced setpoint changes
 
@@ -608,10 +625,16 @@ async function loadWeather(force = false) {
   }
   if (state.tab === "climate" && state.authed && !modalEl && !typingPlace()) renderClimate();
 }
+/* Solar: the server reads the inverter at most every 10 s; the page asks on each refresh. */
+async function loadSolar() {
+  try { state.solar = await api("GET", "solar"); }
+  catch (e) { if (e instanceof AuthRequired) return; state.solar = { configured: true, error: e.message }; }
+  if (state.tab === "climate" && state.authed && !modalEl && !typingPlace()) renderClimate();
+}
 /* Don't redraw while someone is typing a suburb or picking a match in the weather setup card. */
-const typingPlace = () => !!(document.activeElement && document.activeElement.closest("[data-wx-form], [data-wx-pick]"));
+const typingPlace = () => !!(document.activeElement && document.activeElement.closest("[data-wx-form], [data-wx-pick], [data-sol-form]"));
 async function refresh(force = false) {
-  if (state.tab === "climate") loadWeather(force);
+  if (state.tab === "climate") { loadWeather(force); loadSolar(); }
   try {
     if (state.tab === "climate") await loadClimate();
     if (state.tab === "schedules") await loadSchedules();
@@ -652,7 +675,7 @@ function renderClimate() {
   if (warning) banners += `<div class="banner warn">${icon("filter")}<span>${warning === "filter" ? "Filter needs cleaning" : "Warning: " + esc(warning)}</span>${warning === "filter" ? `<button class="btn sm" data-action="reset-filter">Mark as cleaned</button>` : ""}</div>`;
   if (acErr && acErr !== "OK") banners += `<div class="banner bad">${icon("alert")}<span>AC unit reports error <b>${esc(acErr)}</b></span></div>`;
 
-  root.innerHTML = `${banners}${weatherCard()}
+  root.innerHTML = `${banners}${weatherCard()}${solarCard()}
   <div class="card hero" style="--mode-c: var(--${mode.id})">
     <div class="power">
       <button class="power-btn ${on ? "on" : ""}" data-action="power" aria-pressed="${on}" aria-label="Turn air conditioning ${on ? "off" : "on"}">${icon("power")}</button>
@@ -855,6 +878,70 @@ async function saveWeatherLocation(body, okMsg) {
   return true;
 }
 
+/* ---------- Solar ---------- */
+const power = w => w == null ? "—" : Math.abs(w) < 1000 ? `${Math.round(Math.abs(w))} W` : `${(Math.abs(w) / 1000).toFixed(1)} kW`;
+const solarForm = (value = "") => `<form class="wx-form" data-sol-form>
+    <input type="text" name="address" value="${esc(value)}" placeholder="${esc((state.solar && state.solar.hint) || "")}" maxlength="200" aria-label="Inverter address" required autocomplete="off" spellcheck="false">
+    <button class="btn primary" type="submit">Connect</button></form>`;
+
+function solarCard() {
+  const p = state.solar;
+  if (p === undefined) return "";
+  if (!p.configured && !p.error) {
+    return `<div class="card wx-setup">${icon("sun")}
+      <div class="txt"><b>Solar not configured</b><span>Enter your Fronius inverter's address to see live solar production${p.hint ? `, e.g. <b style="display:inline">${esc(p.hint)}</b>` : ""}.</span></div>
+      <div class="wx-find">${solarForm()}</div></div>`;
+  }
+  const r = p.reading;
+  if (!r) {
+    if (p.loading) return "";
+    return `<div class="wx-note">${icon("alert")}<span>Solar: ${esc(p.error || "no data")}</span>${p.locked_by ? "" : `<button class="btn sm" data-action="sol-edit">Change</button>`}</div>`;
+  }
+  const g = r.grid_w ?? 0, exporting = g < -5, importing = g > 5;
+  const b = r.battery_w;
+  const tiles = [
+    `<div class="sol-tile pv">${icon("sun")}<div><b>${power(r.pv_w)}</b><span>${r.pv_w > 0 ? "Producing" : "Not producing"}</span></div></div>`,
+    `<div class="sol-tile">${icon("home")}<div><b>${power(r.load_w)}</b><span>Home use</span></div></div>`,
+    `<div class="sol-tile">${icon("grid")}<div><b>${exporting || importing ? power(g) : "0 W"}</b><span>${exporting ? "Exporting to grid" : importing ? "Importing from grid" : "Grid idle"}</span></div></div>`,
+  ];
+  if (b != null) {
+    const soc = r.battery_soc != null ? ` · ${Math.round(r.battery_soc)}%` : "";
+    tiles.push(`<div class="sol-tile">${icon("battery")}<div><b>${power(b)}</b><span>${b > 5 ? "Discharging" : b < -5 ? "Charging" : "Battery idle"}${soc}</span></div></div>`);
+  }
+  const foot = [
+    r.energy_today_wh != null ? `Today <b>${(r.energy_today_wh / 1000).toFixed(1)} kWh</b>` : "",
+    r.self_consumption_pct != null ? `Self-use <b>${Math.round(r.self_consumption_pct)}%</b>` : "",
+    r.autonomy_pct != null ? `Autonomy <b>${Math.round(r.autonomy_pct)}%</b>` : "",
+  ].filter(Boolean).map(x => `<span>${x}</span>`).join("");
+  return `<div class="card solar">
+    <div class="sol-head"><span class="kicker">Solar</span>
+      <span class="sol-live" title="${p.error ? esc(p.error) : "Read from the inverter in the last few seconds"}"><span class="dot ${p.error ? "bad" : "ok"}"></span>${p.error ? "Not updating" : "Live"}</span>
+      <button class="wx-loc" data-action="sol-edit" title="Inverter settings">${icon("gear")}<span>${esc(p.address || "")}</span></button></div>
+    <div class="sol-tiles">${tiles.join("")}</div>
+    ${foot ? `<div class="sol-foot">${foot}</div>` : ""}
+  </div>`;
+}
+
+function solarDialog() {
+  const p = state.solar || {};
+  const body = p.locked_by
+    ? `<div class="muted">The inverter address${p.address ? ` (<b>${esc(p.address)}</b>)` : ""} is set in ${esc(p.locked_by)}; change it there.</div>`
+    : `<div class="muted" style="margin-bottom:14px">Your Fronius inverter's address on the local network${p.hint ? `, e.g. ${esc(p.hint)}` : ""}. It's checked before it's saved. The inverter's Solar API must be turned on.</div>
+       ${solarForm(p.address || "")}
+       ${p.configured ? `<button class="btn ghost" style="margin-top:12px" data-action="sol-forget">Forget inverter</button>` : ""}`;
+  openModal(`${modalHead("Solar inverter")}<div class="modal-body">${body}</div>
+    <div class="modal-foot"><button class="btn" data-action="modal-close">Close</button></div>`, true);
+}
+
+async function saveSolar(body, okMsg) {
+  let r;
+  try { r = await api("POST", "solar/config", body); }
+  catch (e) { if (!(e instanceof AuthRequired)) toast(e.message, false); return false; }
+  state.solar = r;
+  closeModal(); renderClimate(); toast(okMsg);
+  return true;
+}
+
 function weatherDialog() {
   const p = state.weather || {}, loc = p.weather && p.weather.location;
   const where = loc ? `Showing weather for <b>${esc(loc.name)}</b>.` : "";
@@ -868,6 +955,16 @@ function weatherDialog() {
 }
 
 document.addEventListener("submit", async e => {
+  const sf = e.target.closest("[data-sol-form]");
+  if (sf) {
+    e.preventDefault();
+    const btn = sf.querySelector("button[type=submit]"), address = sf.querySelector("input[name=address]").value.trim();
+    if (!address) return;
+    btn.disabled = true; btn.textContent = "Connecting…";
+    await saveSolar({ address }, "Connected to the inverter");
+    if (btn.isConnected) { btn.disabled = false; btn.textContent = "Connect"; }
+    return;
+  }
   const f = e.target.closest("[data-wx-form]");
   if (!f) return;
   e.preventDefault();
@@ -1155,6 +1252,8 @@ document.addEventListener("click", async e => {
   if (a === "modal-close") return closeModal();
   if (a === "change-password") return passwordDialog();
   if (a === "wx-edit") return weatherDialog();
+  if (a === "sol-edit") return solarDialog();
+  if (a === "sol-forget") return saveSolar({ clear: true }, "Inverter forgotten");
   if (a === "wx-pick") {
     const c = wxMatches[+t.dataset.i];
     if (!c) return;

@@ -14,3 +14,7 @@ izone_ip = "http://192.168.1.50"
 # Optional: weather location for `izone weather` and the web UI.
 # A suburb or town, "<latitude>,<longitude>", or "off". Leave it out to pick it on first run.
 # weather_location = "Springfield, NSW"
+
+# Optional: Fronius inverter address for the web UI's solar card.
+# Leave it out to set it in the web UI instead.
+# solar_ip = "192.168.1.60"
