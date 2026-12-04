@@ -5,6 +5,42 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.5.0] - 2026-12-05
+
+### Changed
+- Web UI: only the **Settings** tab is password-protected. Everything else (climate,
+  weather, solar, zones, schedules, "Mark as cleaned") is open without signing in.
+- Settings asks for the password every time it's opened; leaving the tab locks it again.
+  The password is kept in the browser's memory only while Settings is open and checked by
+  the server on each Settings request. The first time, Settings asks you to choose one.
+- The weather location, the solar inverter address and the password itself are now set in
+  Settings. The Climate cards point there when weather or solar isn't set up yet (solar
+  still suggests 192.168.1.60).
+- The Settings tab still shows the weather, solar and password sections when the controller
+  can't be reached.
+- After any change (a button, a setting), the page re-reads the current tab about a second
+  later in the background, so it shows what the controller actually did, including knock-on
+  effects. Taps in a row are merged; it waits while a dialog, dropdown or text box is in use.
+- Solar updates every 5 s (was every 15 s) and only the solar card is redrawn; weather also
+  redraws only its own card. These background updates don't flash the progress bar.
+- The regular refresh no longer redraws the page while a dropdown (e.g. the sleep timer) is open.
+
+### Removed
+- Signing in, signing out, sessions and the session cookie (and the 7-day session lifetime).
+
+## [1.4.1] - 2026-12-05
+
+### Fixed
+- Weather offline: plain messages ("Couldn't reach the weather service; check the internet
+  connection") instead of raw network errors, and the card keeps the last forecast for up
+  to 3 hours, marked "offline, forecast from …", instead of disappearing.
+- Inverter not answering: the solar card keeps the last reading for up to 10 minutes,
+  marked "Not updating · last reading …", then explains the problem.
+- A weather location set by place name in the config file, not yet looked up, is now
+  looked up one request at a time, so being offline can't tie up the web server.
+- Web UI: requests time out after 20 s (no endless spinner), and a weather or solar card
+  that can't be drawn shows a note instead of breaking the Climate tab.
+
 ## [1.4.0] - 2026-12-05
 
 ### Added

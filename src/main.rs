@@ -74,7 +74,7 @@ enum Commands {
     /// Show local weather: now, the next hours, today and tomorrow. (weather|w)
     #[clap(name = "weather", alias = "w")]
     Weather(WeatherArgs),
-    /// Run a web UI for controlling the system (default http://localhost:8080; sign-in required).
+    /// Run a web UI for controlling the system (default http://localhost:8080; Settings need a password).
     Web(WebArgs),
 }
 
@@ -370,7 +370,7 @@ enum WeatherAction {
 
 #[derive(clap::Subcommand, Debug)]
 enum WebAction {
-    /// Delete the web password; the next visitor to the web UI chooses a new one (signs everyone out).
+    /// Delete the Settings password; the next person to open Settings chooses a new one.
     #[clap(name = "reset-password")]
     ResetPassword {
         #[arg(short = 'y', long = "yes", help = "Don't ask for confirmation")]
@@ -713,13 +713,13 @@ fn web_uninstall(yes: bool) {
 
 /// `izone web reset-password`: remove the stored password; the web UI then asks for a new one.
 fn web_reset_password(yes: bool) {
-    if !yes && !confirm("Remove the web password? Everyone will be signed out, and the next person to open the web UI chooses a new one.") {
+    if !yes && !confirm("Remove the Settings password? The next person to open Settings in the web UI chooses a new one.") {
         eprintln!("Cancelled. No changes were made.");
         return;
     }
     match web_auth::reset_password() {
-        Ok(true) => println!("Web password removed. Open the web UI now to choose a new one."),
-        Ok(false) => println!("No web password is set. Nothing to reset."),
+        Ok(true) => println!("Settings password removed. Open Settings in the web UI now to choose a new one."),
+        Ok(false) => println!("No Settings password is set. Nothing to reset."),
         Err(e) => {
             eprintln!("{}", format!("Error: {}", e).red());
             exit(1);

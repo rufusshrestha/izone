@@ -183,6 +183,7 @@ label.field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); fon
 .weather > div { padding: 20px 24px; min-width: 0; }
 .weather > div + div { border-left: 1px solid var(--border); }
 .wx-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.wx-stale { text-transform: none; letter-spacing: 0; font-weight: 560; color: var(--warn); }
 .wx-loc { border: 0; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 560; display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; min-width: 0; }
 .wx-loc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wx-loc svg { width: 14px; height: 14px; flex: none; }
@@ -294,6 +295,10 @@ label.field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); fon
 .set-row .lbl { flex: 1; min-width: 0; }
 .set-row .lbl b { font-weight: 600; display: block; }
 .set-row .lbl small { color: var(--muted); font-size: 13px; }
+.set-block { display: block; }
+.set-block .muted { margin-bottom: 10px; font-size: 13.5px; }
+.pw-form { display: grid; gap: 10px; max-width: 420px; }
+.pw-form .btn { justify-self: start; }
 .set-ctl { display: flex; align-items: center; gap: 8px; }
 .set-ctl input[type=number] { width: 104px; text-align: right; }
 .unit { color: var(--muted); font-size: 13px; min-width: 26px; }
@@ -346,6 +351,7 @@ input[type=range]:disabled { opacity: .4; cursor: not-allowed; filter: grayscale
 .mode-cool { --c: var(--cool); } .mode-heat { --c: var(--heat); } .mode-vent { --c: var(--vent); } .mode-dry { --c: var(--dry); } .mode-auto { --c: var(--auto); }
 
 /* ---------- Sign-in ---------- */
+/* Settings password prompt (the only password in the web UI) */
 .auth-wrap { min-height: calc(100vh - 140px); display: grid; place-items: center; padding: 20px 0; }
 .auth-card { width: min(400px, 100%); padding: 34px 32px 30px; display: grid; gap: 18px; }
 .auth-card .brand-mark { width: 48px; height: 48px; border-radius: 14px; }
@@ -357,8 +363,6 @@ input[type=range]:disabled { opacity: .4; cursor: not-allowed; filter: grayscale
 .form-error { color: var(--bad); font-size: 13.5px; font-weight: 550; display: flex; gap: 8px; align-items: flex-start; }
 .form-error:empty { display: none; }
 .hint { color: var(--muted); font-size: 12.5px; }
-.account { display: flex; gap: 8px; }
-body.signed-out .tabs, body.signed-out .account, body.signed-out #refresh { display: none; }
 
 @media (max-width: 960px) {
   .weather { grid-template-columns: 1fr 1fr; }
@@ -407,16 +411,11 @@ body.signed-out .tabs, body.signed-out .account, body.signed-out #refresh { disp
       <div class="conn"><span class="dot" id="conn-dot"></span><span id="conn-text">Connecting…</span></div>
       <button class="icon-btn" id="theme" aria-label="Theme"></button>
       <button class="icon-btn" id="refresh" aria-label="Refresh" title="Refresh"><i data-icon="refresh"></i></button>
-      <div id="account" class="account">
-        <button class="icon-btn" data-action="change-password" aria-label="Change password" title="Change password"><i data-icon="key"></i></button>
-        <button class="icon-btn" data-action="sign-out" aria-label="Sign out" title="Sign out"><i data-icon="logout"></i></button>
-      </div>
     </div>
   </div>
 </header>
 
 <main>
-  <section class="view" id="view-auth" hidden></section>
   <section class="view" id="view-climate" hidden></section>
   <section class="view" id="view-schedules" hidden></section>
   <section class="view" id="view-settings" hidden></section>
@@ -452,7 +451,6 @@ const ICONS = {
   wind: '<path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h7"/>',
   filter: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>',
-  logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3"/>',
   lock: '<rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
@@ -513,33 +511,49 @@ function fanChoices(current) {
 /* ============================================================
    State & API
    ============================================================ */
-const state = { system: null, zones: null, schedules: null, settings: null, tab: "climate", lastOk: null, busy: 0, authed: false, weather: undefined, weatherAt: 0, solar: undefined };
+const state = { system: null, zones: null, schedules: null, settings: null, tab: "climate", lastOk: null, busy: 0, weather: undefined, weatherAt: 0, solar: undefined };
 class AuthRequired extends Error {}
 const pending = {}; // debounced setpoint changes
 
-async function api(method, path, body) {
-  progress(+1);
+/* Every request has a time limit, so a stuck one can't leave the page spinning (and the
+   auto-refresh paused) for ever. The server's own limits are shorter than this. */
+const API_TIMEOUT_MS = 20000;
+/* Only Settings (and the configuration in it) needs the password; it's sent with those
+   requests only. */
+const PROTECTED = ["settings", "weather/search", "weather/location", "solar/config", "auth/check", "auth/password"];
+async function api(method, path, body, password = settingsPw, quiet = false) {
+  if (!quiet) progress(+1);
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), API_TIMEOUT_MS);
   try {
     const res = await fetch("/api/" + path, {
       method,
-      headers: method === "POST" ? { "Content-Type": "application/json", "X-Izone-Web": "1" } : {},
+      headers: {
+        ...(method === "POST" ? { "Content-Type": "application/json", "X-Izone-Web": "1" } : {}),
+        ...(password && PROTECTED.includes(path) ? { "X-Izone-Password": encodeURIComponent(password) } : {}),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: abort.signal,
     });
     let json;
     try { json = await res.json(); } catch { throw new Error(`Unexpected response (${res.status})`); }
     if (!json.ok) {
       // Sign-in/setup endpoints explain why they switched screens; elsewhere it's just "signed out".
-      if (json.auth === "login" || json.auth === "setup") { showAuth(json.auth, path.startsWith("auth/") ? json.error : ""); throw new AuthRequired(json.error); }
+      // The Settings password was wrong, changed, or reset elsewhere: ask again.
+      if (json.auth === "login" || json.auth === "setup") { lockSettings(json.auth, json.error); throw new AuthRequired(json.error); }
       throw new Error(json.error || `Request failed (${res.status})`);
     }
     if (!path.startsWith("auth/")) setConn(true);
+    // Any change (a button, a setting): re-read everything shortly after, in the background.
+    if (method === "POST" && !path.startsWith("auth/") && path !== "weather/search") lazyRefresh();
     return json.data;
   } catch (e) {
     if (e instanceof AuthRequired) throw e;
+    if (e && e.name === "AbortError") throw new Error("The izone server didn't answer in time. Try again.");
     if (e instanceof TypeError) { setConn(false); throw new Error("Can't reach the izone web server. Is it still running?"); }
     if (/connect to iZone controller/i.test(e.message)) setConn(false);
     throw e;
-  } finally { progress(-1); }
+  } finally { clearTimeout(timer); if (!quiet) progress(-1); }
 }
 
 function progress(d) {
@@ -548,13 +562,11 @@ function progress(d) {
   document.getElementById("refresh").classList.toggle("spin", state.busy > 0);
 }
 function setConn(ok) {
-  if (!state.authed) return; // the sign-in screens show their own status
   if (ok) state.lastOk = Date.now();
   document.getElementById("conn-dot").className = "dot " + (ok ? "ok" : "bad");
   updateConnText(ok);
 }
 function updateConnText(ok = !!state.lastOk) {
-  if (!state.authed) return;
   const el = document.getElementById("conn-text");
   if (!state.lastOk) { el.textContent = ok ? "Connected" : "Controller unreachable"; return; }
   const s = Math.round((Date.now() - state.lastOk) / 1000);
@@ -609,6 +621,7 @@ async function loadSchedules() {
   state.schedules = schedules;
 }
 async function loadSettings() { state.settings = await api("GET", "settings"); }
+async function loadWeatherNow() { try { state.weather = await api("GET", "weather", undefined, undefined, true); state.weatherAt = Date.now(); } catch (e) {} }
 /* Weather loads on its own, so a slow weather service never holds up the controls.
    The server caches it for 10 minutes; the page asks at most every 5 (or when forced). */
 const WEATHER_EVERY = 5 * 60 * 1000;
@@ -618,27 +631,60 @@ async function loadWeather(force = false) {
   const have = state.weather && state.weather.weather;
   if (!force && have && Date.now() - state.weatherAt < WEATHER_EVERY) return;
   state.weatherAt = Date.now();
-  try { state.weather = await api("GET", "weather"); }
-  catch (e) {
-    if (e instanceof AuthRequired) { state.weatherAt = 0; return; }
-    state.weather = { weather: null, error: e.message };
-  }
-  if (state.tab === "climate" && state.authed && !modalEl && !typingPlace()) renderClimate();
+  try { state.weather = await api("GET", "weather", undefined, undefined, true); }
+  catch (e) { state.weather = { weather: null, error: e.message }; }
+  paintSlot("wx-slot", weatherCard, "Weather");
 }
-/* Solar: the server reads the inverter at most every 10 s; the page asks on each refresh. */
+/* Solar: every 5 s on the Climate tab (the server reads the inverter at most every 4 s).
+   Quiet (no progress bar) and only the solar card is redrawn, so nothing else flickers. */
+const SOLAR_EVERY = 5000;
 async function loadSolar() {
-  try { state.solar = await api("GET", "solar"); }
-  catch (e) { if (e instanceof AuthRequired) return; state.solar = { configured: true, error: e.message }; }
-  if (state.tab === "climate" && state.authed && !modalEl && !typingPlace()) renderClimate();
+  try { state.solar = await api("GET", "solar", undefined, undefined, true); }
+  catch (e) { state.solar = { configured: true, error: e.message }; }
+  paintSlot("sol-slot", solarCard, "Solar");
 }
-/* Don't redraw while someone is typing a suburb or picking a match in the weather setup card. */
-const typingPlace = () => !!(document.activeElement && document.activeElement.closest("[data-wx-form], [data-wx-pick], [data-sol-form]"));
+/* Redraw one card in place (if the Climate tab is showing it). */
+function paintSlot(id, draw, name) {
+  const el = state.tab === "climate" && document.getElementById(id);
+  if (el) el.innerHTML = safeCard(draw, name);
+}
+/* Someone is in the middle of something a full redraw would disturb: a text box or dropdown
+   has focus (e.g. the sleep timer list is open), or they're picking a weather match. */
+function interacting() {
+  const el = document.activeElement;
+  return !!el && el !== document.body && (el.matches("input, select, textarea") || !!el.closest("[data-wx-pick]"));
+}
+const busyNow = () => modalEl || Object.keys(pending).length || state.busy || interacting();
+
+/* After any change, re-read the current tab ~1 s later in the background, so the page shows
+   what the controller actually did (including knock-on effects elsewhere). Taps in a row are
+   merged into one refresh; it waits while someone is mid-action, and gives up after ~30 s
+   (the regular refresh catches up). */
+let lazyTimer = null;
+function lazyRefresh() {
+  clearTimeout(lazyTimer);
+  let tries = 0;
+  const attempt = () => {
+    if (busyNow() && ++tries < 30) { lazyTimer = setTimeout(attempt, 1000); return; }
+    lazyTimer = null;
+    refresh();
+  };
+  lazyTimer = setTimeout(attempt, 1000);
+}
 async function refresh(force = false) {
   if (state.tab === "climate") { loadWeather(force); loadSolar(); }
   try {
     if (state.tab === "climate") await loadClimate();
     if (state.tab === "schedules") await loadSchedules();
-    if (state.tab === "settings") { await loadSettings(); if (!state.system) state.system = await api("GET", "system"); }
+    if (state.tab === "settings" && settingsPw) {
+      // The controller's settings can fail on their own (controller unreachable) without
+      // hiding the weather, solar and password sections, which don't need it.
+      await Promise.all([
+        loadSettings().then(() => { state.settingsError = null; }, e => { if (e instanceof AuthRequired) throw e; state.settingsError = e.message; }),
+        loadWeatherNow(), loadSolar(),
+        state.system ? null : api("GET", "system").then(v => { state.system = v; }, () => {}),
+      ]);
+    }
   } catch (e) { if (e instanceof AuthRequired) return; toast(e.message, false); }
   render();
 }
@@ -675,7 +721,7 @@ function renderClimate() {
   if (warning) banners += `<div class="banner warn">${icon("filter")}<span>${warning === "filter" ? "Filter needs cleaning" : "Warning: " + esc(warning)}</span>${warning === "filter" ? `<button class="btn sm" data-action="reset-filter">Mark as cleaned</button>` : ""}</div>`;
   if (acErr && acErr !== "OK") banners += `<div class="banner bad">${icon("alert")}<span>AC unit reports error <b>${esc(acErr)}</b></span></div>`;
 
-  root.innerHTML = `${banners}${weatherCard()}${solarCard()}
+  root.innerHTML = `${banners}<div id="wx-slot">${safeCard(weatherCard, "Weather")}</div><div id="sol-slot">${safeCard(solarCard, "Solar")}</div>
   <div class="card hero" style="--mode-c: var(--${mode.id})">
     <div class="power">
       <button class="power-btn ${on ? "on" : ""}" data-action="power" aria-pressed="${on}" aria-label="Turn air conditioning ${on ? "off" : "on"}">${icon("power")}</button>
@@ -742,8 +788,8 @@ function weatherCard() {
   if (!p || p.off) return "";
   if (!p.weather && p.needs_location) {
     return `<div class="card wx-setup">${icon("pin")}
-      <div class="txt"><b>Where is your iZone system?</b><span>Type the suburb or town and pick the closest match, to show the local weather.</span></div>
-      <div class="wx-find">${wxLocationControls()}</div></div>`;
+      <div class="txt"><b>Weather location not set</b><span>Set where your iZone system is in Settings to show the local weather.</span></div>
+      <button class="btn" data-action="go-settings">${icon("gear")}Set up in Settings</button></div>`;
   }
   if (!p.weather && p.loading) return `<div class="skeleton" style="height:150px;margin-bottom:18px"></div>`;
   if (!p.weather) return `<div class="wx-note">${icon("alert")}<span>Weather unavailable: ${esc(p.error || "unknown error")}</span></div>`;
@@ -759,8 +805,8 @@ function weatherCard() {
       <div class="d"><span>${esc(d.desc)}</span><span class="${uvClass(d.uv_max)}">UV ${Math.round(d.uv_max)}</span>${d.rain_chance >= 10 ? `<span style="color:var(--cool)">Rain ${Math.round(d.rain_chance)}%</span>` : ""}${i === 0 ? `<span>Sunset ${clockLabel(d.sunset)}</span>` : ""}</div></div>`).join("");
   return `<div class="card weather">
     <div>
-      <div class="wx-head"><span class="kicker">Outside</span>
-        <button class="wx-loc" data-action="wx-edit" title="Change weather location">${icon("pin")}<span>${esc(loc.name)}</span></button></div>
+      <div class="wx-head"><span class="kicker">Outside${p.stale ? ` <span class="wx-stale" title="${esc(p.error || "")}">· offline, forecast from ${esc(clockOf(p.fetched_at))}</span>` : ""}</span>
+        <button class="wx-loc" data-action="go-settings" title="Change the weather location in Settings">${icon("pin")}<span>${esc(loc.name)}</span></button></div>
       <div class="wx-main">${wxIcon(c.code, c.is_day)}<div class="temp-big">${c.temp.toFixed(1)}<sup>°C</sup></div></div>
       <div class="wx-desc"><b>${esc(c.desc)}</b> · feels ${Math.round(c.feels_like)}°</div>
       <div class="meta">
@@ -777,7 +823,7 @@ function weatherCard() {
 /* 6 hours on phones, 8 otherwise; re-drawn when the window crosses that width. */
 const narrowWx = window.matchMedia("(max-width: 640px)");
 const wxHourCount = () => narrowWx.matches ? 6 : 8;
-narrowWx.addEventListener("change", () => { if (state.authed && state.tab === "climate" && !modalEl) renderClimate(); });
+narrowWx.addEventListener("change", () => paintSlot("wx-slot", weatherCard, "Weather"));
 
 /* Temperature trend for the next hours: a smooth curve (monotone, so it never bulges past the
    real values) with a faint wash, one point under each hour. No axis: the values are printed
@@ -872,11 +918,19 @@ async function saveWeatherLocation(body, okMsg) {
   let r;
   try { r = await api("POST", "weather/location", body); }
   catch (e) { if (!(e instanceof AuthRequired)) toast(e.message, false); return false; }
-  state.weather = r; state.weatherAt = Date.now();
-  closeModal(); renderClimate();
+  state.weather = r; state.weatherAt = Date.now(); wxMatches = [];
+  render();
   toast(r.weather ? `${okMsg}: ${r.weather.location.name}` : okMsg);
   return true;
 }
+
+/* A weather or solar card that fails to draw (an unexpected reply) shows a note instead of
+   breaking the whole Climate tab and its AC controls. */
+function safeCard(draw, name) {
+  try { return draw(); }
+  catch (e) { console.error(name + " card:", e); return `<div class="wx-note">${icon("alert")}<span>${name} can't be shown right now.</span></div>`; }
+}
+const clockOf = unix => unix ? new Date(unix * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
 
 /* ---------- Solar ---------- */
 const power = w => w == null ? "—" : Math.abs(w) < 1000 ? `${Math.round(Math.abs(w))} W` : `${(Math.abs(w) / 1000).toFixed(1)} kW`;
@@ -889,13 +943,13 @@ function solarCard() {
   if (p === undefined) return "";
   if (!p.configured && !p.error) {
     return `<div class="card wx-setup">${icon("sun")}
-      <div class="txt"><b>Solar not configured</b><span>Enter your Fronius inverter's address to see live solar production${p.hint ? `, e.g. <b style="display:inline">${esc(p.hint)}</b>` : ""}.</span></div>
-      <div class="wx-find">${solarForm()}</div></div>`;
+      <div class="txt"><b>Solar not configured</b><span>Set your Fronius inverter's address${p.hint ? ` (e.g. <b style="display:inline">${esc(p.hint)}</b>)` : ""} in Settings to see live solar production.</span></div>
+      <button class="btn" data-action="go-settings">${icon("gear")}Set up in Settings</button></div>`;
   }
   const r = p.reading;
   if (!r) {
     if (p.loading) return "";
-    return `<div class="wx-note">${icon("alert")}<span>Solar: ${esc(p.error || "no data")}</span>${p.locked_by ? "" : `<button class="btn sm" data-action="sol-edit">Change</button>`}</div>`;
+    return `<div class="wx-note">${icon("alert")}<span>Solar: ${esc(p.error || "no data")}</span>${p.locked_by ? "" : `<button class="btn sm" data-action="go-settings">Settings</button>`}</div>`;
   }
   const g = r.grid_w ?? 0, exporting = g < -5, importing = g > 5;
   const b = r.battery_w;
@@ -915,22 +969,11 @@ function solarCard() {
   ].filter(Boolean).map(x => `<span>${x}</span>`).join("");
   return `<div class="card solar">
     <div class="sol-head"><span class="kicker">Solar</span>
-      <span class="sol-live" title="${p.error ? esc(p.error) : "Read from the inverter in the last few seconds"}"><span class="dot ${p.error ? "bad" : "ok"}"></span>${p.error ? "Not updating" : "Live"}</span>
-      <button class="wx-loc" data-action="sol-edit" title="Inverter settings">${icon("gear")}<span>${esc(p.address || "")}</span></button></div>
+      <span class="sol-live" title="${p.error ? esc(p.error) : "Read from the inverter in the last few seconds"}"><span class="dot ${p.error ? "bad" : "ok"}"></span>${p.error ? `Not updating${p.read_at ? ` · last reading ${esc(clockOf(p.read_at))}` : ""}` : "Live"}</span>
+      <button class="wx-loc" data-action="go-settings" title="Inverter settings (in Settings)">${icon("gear")}<span>${esc(p.address || "")}</span></button></div>
     <div class="sol-tiles">${tiles.join("")}</div>
     ${foot ? `<div class="sol-foot">${foot}</div>` : ""}
   </div>`;
-}
-
-function solarDialog() {
-  const p = state.solar || {};
-  const body = p.locked_by
-    ? `<div class="muted">The inverter address${p.address ? ` (<b>${esc(p.address)}</b>)` : ""} is set in ${esc(p.locked_by)}; change it there.</div>`
-    : `<div class="muted" style="margin-bottom:14px">Your Fronius inverter's address on the local network${p.hint ? `, e.g. ${esc(p.hint)}` : ""}. It's checked before it's saved. The inverter's Solar API must be turned on.</div>
-       ${solarForm(p.address || "")}
-       ${p.configured ? `<button class="btn ghost" style="margin-top:12px" data-action="sol-forget">Forget inverter</button>` : ""}`;
-  openModal(`${modalHead("Solar inverter")}<div class="modal-body">${body}</div>
-    <div class="modal-foot"><button class="btn" data-action="modal-close">Close</button></div>`, true);
 }
 
 async function saveSolar(body, okMsg) {
@@ -938,23 +981,56 @@ async function saveSolar(body, okMsg) {
   try { r = await api("POST", "solar/config", body); }
   catch (e) { if (!(e instanceof AuthRequired)) toast(e.message, false); return false; }
   state.solar = r;
-  closeModal(); renderClimate(); toast(okMsg);
+  render(); toast(okMsg);
   return true;
 }
 
-function weatherDialog() {
-  const p = state.weather || {}, loc = p.weather && p.weather.location;
-  const where = loc ? `Showing weather for <b>${esc(loc.name)}</b>.` : "";
-  const body = p.locked_by
-    ? `<div class="muted">${where} This is set in ${esc(p.locked_by)}; change it there.</div>`
-    : `<div class="muted" style="margin-bottom:14px">${where} Type the suburb or town where your iZone system is, then pick the closest match. It's used on every device and by <code>izone weather</code>.</div>
-       ${wxLocationControls()}
-       ${loc && loc.source === "saved" ? `<button class="btn ghost" style="margin-top:12px" data-action="wx-clear">Forget saved location</button>` : ""}`;
-  openModal(`${modalHead("Weather location")}<div class="modal-body">${body}</div>
-    <div class="modal-foot"><span class="hint" style="margin-right:auto">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo.com</a></span><button class="btn" data-action="modal-close">Close</button></div>`, true);
-}
-
 document.addEventListener("submit", async e => {
+  const gate = e.target.closest("[data-gate]");
+  if (gate) {
+    e.preventDefault();
+    const err = gate.querySelector(".form-error"), btn = gate.querySelector("button[type=submit]");
+    const fail = m => { err.innerHTML = icon("alert") + `<span>${esc(m)}</span>`; };
+    err.textContent = "";
+    let pw;
+    if (gate.dataset.gate === "setup") {
+      pw = gate.elements.new.value;
+      if ([...pw].length < 10) return fail("The password must be at least 10 characters.");
+      if (pw !== gate.elements.repeat.value) return fail("The passwords don't match.");
+    } else {
+      pw = gate.elements.password.value;
+    }
+    btn.disabled = true;
+    try {
+      if (gate.dataset.gate === "setup") await api("POST", "auth/setup", { new: pw });
+      else await api("POST", "auth/check", {}, pw);
+      if (state.tab !== "settings") return;
+      settingsPw = pw; state.gate = null;
+      render(); refresh();
+    } catch (ex) {
+      // A wrong password re-draws the prompt with the reason (lockSettings); show anything else here.
+      if (!(ex instanceof AuthRequired)) fail(ex.message);
+    } finally { if (btn.isConnected) btn.disabled = false; }
+    return;
+  }
+  const pwf = e.target.closest("[data-pw-form]");
+  if (pwf) {
+    e.preventDefault();
+    const err = pwf.querySelector(".form-error"), btn = pwf.querySelector("button[type=submit]");
+    const fail = m => { err.innerHTML = icon("alert") + `<span>${esc(m)}</span>`; };
+    const nw = pwf.elements.new.value;
+    err.textContent = "";
+    if ([...nw].length < 10) return fail("The new password must be at least 10 characters.");
+    if (nw !== pwf.elements.repeat.value) return fail("The new passwords don't match.");
+    if (nw === settingsPw) return fail("The new password must be different from the current one.");
+    btn.disabled = true;
+    try {
+      await api("POST", "auth/password", { new: nw });
+      settingsPw = nw; pwf.reset(); toast("Settings password changed");
+    } catch (ex) { if (!(ex instanceof AuthRequired)) fail(ex.message); }
+    finally { if (btn.isConnected) btn.disabled = false; }
+    return;
+  }
   const sf = e.target.closest("[data-sol-form]");
   if (sf) {
     e.preventDefault();
@@ -1038,11 +1114,103 @@ function renderSchedules() {
   }).join("")}</div>`;
 }
 
+/* ---------- Settings: the only password-protected part ---------- */
+let settingsPw = null; // in memory only, while the Settings tab is open
+
+/* Ask for the password (or, on first run, to choose one). */
+async function openSettingsGate(notice = "") {
+  let setup = false;
+  try { setup = (await api("GET", "auth/status")).setup_required; }
+  catch (e) { notice = e.message; }
+  if (state.tab !== "settings" || settingsPw) return;
+  state.gate = { mode: setup ? "setup" : "login", notice };
+  renderSettings();
+}
+function lockSettings(mode, notice) {
+  settingsPw = null; state.settings = null; state.settingsError = null;
+  if (state.tab !== "settings") return;
+  state.gate = { mode, notice };
+  closeModal(); renderSettings();
+}
+function gateHtml(g) {
+  if (g.mode === "setup") {
+    return `<div class="auth-wrap"><form class="card auth-card" data-gate="setup">
+      <div class="brand-mark">${icon("key")}</div>
+      <div><h1>Protect Settings</h1></div>
+      <p>${g.notice ? esc(g.notice) : "Choose a password for Settings. Everything else stays open; Settings will ask for it each time."}</p>
+      <input type="text" name="username" value="izone" autocomplete="username" hidden>
+      <label class="field">New password<input type="password" name="new" autocomplete="new-password" required minlength="10" maxlength="128"></label>
+      <label class="field">Repeat password<input type="password" name="repeat" autocomplete="new-password" required maxlength="128"></label>
+      <div class="hint">At least 10 characters.</div>
+      <div class="form-error" role="alert"></div>
+      <button class="btn primary" type="submit">Save and open Settings</button>
+    </form></div>`;
+  }
+  return `<div class="auth-wrap"><form class="card auth-card" data-gate="login" autocomplete="on">
+    <div class="brand-mark">${icon("lock")}</div>
+    <div><h1>Settings</h1></div>
+    <p>${g.notice ? esc(g.notice) : "Enter the Settings password."}</p>
+    <input type="text" name="username" value="izone" autocomplete="username" hidden>
+    <label class="field">Password<input type="password" name="password" autocomplete="current-password" required maxlength="128"></label>
+    <div class="form-error" role="alert"></div>
+    <button class="btn primary" type="submit">${icon("lock")}Open Settings</button>
+  </form></div>`;
+}
+
 function renderSettings() {
   const root = document.getElementById("view-settings");
-  if (!state.settings) { root.innerHTML = `<div class="settings">${skeleton(220, 3)}</div>`; return; }
-  root.innerHTML = `<div class="section-head" style="margin-top:4px"><h2>Settings</h2><span class="sub">Installer-level options — change with care</span></div>
-  <div class="settings">${state.settings.map(sec => `<div class="card set-section"><h3>${esc(sec.title)}</h3>${sec.items.map(settingRow).join("")}</div>`).join("")}</div>`;
+  if (!settingsPw) {
+    if (!state.gate || state.gate.pending) {
+      if (!state.gate) { state.gate = { pending: true }; openSettingsGate(); } // ask the server once
+      root.innerHTML = ""; return;
+    }
+    root.innerHTML = gateHtml(state.gate);
+    const f = root.querySelector("input[type=password]");
+    if (f) f.focus();
+    return;
+  }
+  const controller = state.settings
+    ? state.settings.map(sec => `<div class="card set-section"><h3>${esc(sec.title)}</h3>${sec.items.map(settingRow).join("")}</div>`).join("")
+    : state.settingsError ? `<div class="wx-note">${icon("alert")}<span>Controller settings unavailable: ${esc(state.settingsError)}</span></div>`
+    : skeleton(220, 2);
+  root.innerHTML = `<div class="section-head" style="margin-top:4px"><h2>Settings</h2><span class="sub">Leaving this tab locks it again</span></div>
+  <div class="settings">${safeCard(weatherSettings, "Weather settings")}${safeCard(solarSettings, "Solar settings")}${passwordSettings()}${controller}</div>`;
+}
+
+function weatherSettings() {
+  const p = state.weather || {}, loc = p.weather && p.weather.location;
+  const now = loc ? esc(loc.name) : p.needs_location ? "Not set" : p.off ? "Turned off" : "—";
+  const ctl = p.locked_by
+    ? `<div class="muted">Set in ${esc(p.locked_by)}; change it there.</div>`
+    : `<div class="muted">Type the suburb or town where your iZone system is, then pick the closest match.</div>${wxLocationControls()}`;
+  return `<div class="card set-section"><h3>Weather location</h3>
+    <div class="set-row"><div class="lbl"><b>${now}</b><small>Shown on the Climate tab and by <code>izone weather</code>.</small></div>
+      <div class="set-ctl">${loc && loc.source === "saved" && !p.locked_by ? `<button class="btn sm ghost" data-action="wx-clear">Forget</button>` : ""}</div></div>
+    <div class="set-row set-block">${ctl}</div></div>`;
+}
+
+function solarSettings() {
+  const p = state.solar || {};
+  const now = p.address ? esc(p.address) : "Not configured";
+  const status = p.reading ? (p.stale ? "Not updating" : "Connected") : p.error ? esc(p.error) : "";
+  const ctl = p.locked_by
+    ? `<div class="muted">Set in ${esc(p.locked_by)}; change it there.</div>`
+    : `<div class="muted">Your Fronius inverter's address on the local network${p.hint ? `, e.g. ${esc(p.hint)}` : ""}. It's checked before it's saved; the inverter's Solar API must be on.</div>${solarForm(p.address || "")}`;
+  return `<div class="card set-section"><h3>Solar inverter</h3>
+    <div class="set-row"><div class="lbl"><b>${now}</b>${status ? `<small>${status}</small>` : ""}</div>
+      <div class="set-ctl">${p.configured && !p.locked_by ? `<button class="btn sm ghost" data-action="sol-forget">Forget</button>` : ""}</div></div>
+    <div class="set-row set-block">${ctl}</div></div>`;
+}
+
+function passwordSettings() {
+  return `<div class="card set-section"><h3>Settings password</h3>
+    <div class="set-row set-block"><form class="pw-form" data-pw-form>
+      <input type="text" name="username" value="izone" autocomplete="username" hidden>
+      <label class="field">New password<input type="password" name="new" autocomplete="new-password" required minlength="10" maxlength="128"></label>
+      <label class="field">Repeat new password<input type="password" name="repeat" autocomplete="new-password" required maxlength="128"></label>
+      <div class="form-error" role="alert"></div>
+      <button class="btn primary" type="submit">Change password</button>
+    </form></div></div>`;
 }
 
 function settingRow(it) {
@@ -1238,9 +1406,9 @@ function debounceSetpoint(key, value, send) {
   clearTimeout(pending["t" + key]);
   pending["t" + key] = setTimeout(async () => {
     const v = pending[key];
-    const r = await run(() => send(v));
+    await run(() => send(v)); // success schedules the background refresh
     delete pending[key]; delete pending["t" + key];
-    if (r) await refresh(); else render();
+    render();
   }, 700);
 }
 
@@ -1250,9 +1418,7 @@ document.addEventListener("click", async e => {
   const a = t.dataset.action;
   const s = state.system;
   if (a === "modal-close") return closeModal();
-  if (a === "change-password") return passwordDialog();
-  if (a === "wx-edit") return weatherDialog();
-  if (a === "sol-edit") return solarDialog();
+  if (a === "go-settings") { closeModal(); showTab("settings"); window.scrollTo({ top: 0 }); return; }
   if (a === "sol-forget") return saveSolar({ clear: true }, "Inverter forgotten");
   if (a === "wx-pick") {
     const c = wxMatches[+t.dataset.i];
@@ -1263,10 +1429,6 @@ document.addEventListener("click", async e => {
     return;
   }
   if (a === "wx-clear") return saveWeatherLocation({ clear: true }, "Saved weather location removed");
-  if (a === "sign-out") {
-    await run(() => api("POST", "auth/logout", {}));
-    return showAuth("login", "You've been signed out.");
-  }
   if (a === "power") {
     t.disabled = true;
     const r = await run(() => api("POST", "system", { power: s.SysOn !== 1 }), s.SysOn === 1 ? "AC turned off" : "AC turned on");
@@ -1301,8 +1463,8 @@ document.addEventListener("click", async e => {
   if (a === "zone-more") zoneDialog(+t.dataset.zone);
   if (a === "reset-filter") {
     t.disabled = true;
-    const r = await run(() => api("POST", "settings", { key: "ResetWarning", value: "filter" }), RESET_SENT);
-    if (r) { s.WarningSteady = "none"; state.settings = r; render(); }
+    const r = await run(() => api("POST", "filter-cleaned", {}), RESET_SENT);
+    if (r) { s.WarningSteady = "none"; render(); }
     t.disabled = false;
   }
   if (a === "sched-edit") scheduleDialog(+t.dataset.idx);
@@ -1372,9 +1534,8 @@ function findSetting(key) {
    Tabs, polling, start
    ============================================================ */
 function showTab(tab) {
-  state.authed = true;
-  document.body.classList.remove("signed-out");
-  document.getElementById("view-auth").hidden = true;
+  // Leaving Settings locks it again: the password is forgotten straight away.
+  if (tab !== "settings" || state.tab !== "settings") { settingsPw = null; state.settings = null; state.settingsError = null; state.gate = null; wxMatches = []; }
   state.tab = tab;
   document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === tab));
   document.querySelectorAll(".view").forEach(v => { v.hidden = v.id !== "view-" + tab; });
@@ -1384,7 +1545,7 @@ function showTab(tab) {
 }
 document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
 document.getElementById("refresh").addEventListener("click", () => refresh(true));
-document.getElementById("home").addEventListener("click", () => { if (state.authed) { closeModal(); showTab("climate"); window.scrollTo({ top: 0 }); } });
+document.getElementById("home").addEventListener("click", () => { closeModal(); showTab("climate"); window.scrollTo({ top: 0 }); });
 
 /* Theme button: System -> Light -> Dark (saved in this browser) */
 const THEMES = { system: ["monitor", "System"], light: ["sun", "Light"], dark: ["moon", "Dark"] };
@@ -1406,137 +1567,20 @@ document.getElementById("theme").addEventListener("click", () => {
 paintThemeButton();
 window.addEventListener("hashchange", () => {
   const t = location.hash.slice(1);
-  if (state.authed && ["climate", "schedules", "settings"].includes(t) && t !== state.tab) { closeModal(); showTab(t); }
+  if (["climate", "schedules", "settings"].includes(t) && t !== state.tab) { closeModal(); showTab(t); }
 });
 
 setInterval(() => {
   updateConnText();
-  const editing = modalEl || Object.keys(pending).length || state.busy || typingPlace();
-  if (state.authed && !document.hidden && !editing && state.tab === "climate") refresh();
+  if (!document.hidden && !busyNow() && state.tab === "climate") refresh();
 }, 15000);
 setInterval(() => updateConnText(), 5000);
-document.addEventListener("visibilitychange", () => { if (state.authed && !document.hidden && !modalEl) refresh(); });
+setInterval(() => { if (!document.hidden && state.tab === "climate") loadSolar(); }, SOLAR_EVERY);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !modalEl && state.tab !== "settings") refresh(); });
 
-/* ============================================================
-   Sign-in and password change
-   ============================================================ */
 const requestedTab = () => ["climate", "schedules", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "climate";
-
-function showAuth(mode, notice = "") {
-  state.authed = false;
-  closeModal();
-  Object.keys(pending).forEach(k => { clearTimeout(pending[k]); delete pending[k]; });
-  document.body.classList.add("signed-out");
-  document.querySelectorAll(".view").forEach(v => { v.hidden = v.id !== "view-auth"; });
-  document.getElementById("conn-dot").className = "dot";
-  document.getElementById("conn-text").textContent = mode === "login" ? "Signed out" : "Password not set";
-  const root = document.getElementById("view-auth");
-  root.hidden = false;
-  if (mode === "login") {
-    root.innerHTML = `<div class="auth-wrap"><form class="card auth-card" id="login-form" autocomplete="on">
-      <div class="brand-mark">${icon("snow")}</div>
-      <div><h1>Sign in to iZone</h1></div>
-      <p>${notice ? esc(notice) : "Enter your password to control your air conditioning."}</p>
-      <input type="text" name="username" value="izone" autocomplete="username" hidden>
-      <label class="field">Password<input type="password" id="login-pw" autocomplete="current-password" required maxlength="128"></label>
-      <div class="form-error" id="login-err" role="alert"></div>
-      <button class="btn primary" type="submit" id="login-btn">${icon("lock")}Sign in</button>
-    </form></div>`;
-    const form = root.querySelector("#login-form");
-    form.querySelector("#login-pw").focus();
-    form.addEventListener("submit", async e => {
-      e.preventDefault();
-      const btn = form.querySelector("#login-btn"), err = form.querySelector("#login-err"), pw = form.querySelector("#login-pw");
-      btn.disabled = true; err.textContent = "";
-      try {
-        await api("POST", "auth/login", { password: pw.value });
-        showTab("climate"); // always start at home after signing in
-      } catch (ex) {
-        if (ex instanceof AuthRequired) return;
-        err.innerHTML = icon("alert") + `<span>${esc(ex.message)}</span>`;
-        pw.value = ""; pw.focus();
-      } finally { btn.disabled = false; }
-    });
-  } else {
-    root.innerHTML = `<div class="auth-wrap"><form class="card auth-card" id="setup-form">
-      <div class="brand-mark">${icon("key")}</div>
-      <div><h1>Choose a password</h1></div>
-      <p>${notice ? esc(notice) : "Welcome to iZone. Choose the password you'll use to sign in on every device."}</p>
-      ${passwordFields(false)}
-      <div class="form-error" id="setup-err" role="alert"></div>
-      <button class="btn primary" type="submit" id="setup-btn">Save and continue</button>
-    </form></div>`;
-    const form = root.querySelector("#setup-form");
-    form.querySelector("#pw-new").focus();
-    form.addEventListener("submit", async e => {
-      e.preventDefault();
-      const nw = form.querySelector("#pw-new").value, rep = form.querySelector("#pw-repeat").value;
-      const err = form.querySelector("#setup-err"), btn = form.querySelector("#setup-btn");
-      const fail = m => { err.innerHTML = icon("alert") + `<span>${esc(m)}</span>`; };
-      err.textContent = "";
-      if ([...nw].length < 10) return fail("The password must be at least 10 characters.");
-      if (nw !== rep) return fail("The passwords don't match.");
-      btn.disabled = true;
-      try {
-        await api("POST", "auth/setup", { new: nw });
-        toast("Password saved");
-        showTab("climate");
-      } catch (ex) {
-        if (!(ex instanceof AuthRequired)) fail(ex.message);
-      } finally { btn.disabled = false; }
-    });
-  }
-}
-
-function passwordFields(withCurrent = true) {
-  return `<input type="text" name="username" value="izone" autocomplete="username" hidden>
-    ${withCurrent ? `<label class="field">Current password<input type="password" id="pw-current" autocomplete="current-password" required maxlength="128"></label>` : ""}
-    <label class="field">New password<input type="password" id="pw-new" autocomplete="new-password" required minlength="10" maxlength="128"></label>
-    <label class="field">Repeat new password<input type="password" id="pw-repeat" autocomplete="new-password" required maxlength="128"></label>
-    <div class="hint">At least 10 characters.${withCurrent ? " Changing it signs out other devices." : ""}</div>`;
-}
-
-async function submitPasswordChange(root, errEl, btn) {
-  const cur = root.querySelector("#pw-current").value, nw = root.querySelector("#pw-new").value, rep = root.querySelector("#pw-repeat").value;
-  const fail = m => { errEl.innerHTML = icon("alert") + `<span>${esc(m)}</span>`; return false; };
-  errEl.textContent = "";
-  if ([...nw].length < 10) return fail("The new password must be at least 10 characters.");
-  if (nw !== rep) return fail("The new passwords don't match.");
-  if (nw === cur) return fail("The new password must be different from the current one.");
-  btn.disabled = true;
-  try { await api("POST", "auth/password", { current: cur, new: nw }); return true; }
-  catch (e) { return e instanceof AuthRequired ? false : fail(e.message); }
-  finally { btn.disabled = false; }
-}
-
-function passwordDialog() {
-  const m = openModal(`${modalHead("Change password")}
-    <form id="pw-dialog"><div class="modal-body">${passwordFields()}<div class="form-error" id="pwd-err" role="alert"></div></div>
-    <div class="modal-foot"><button class="btn" type="button" data-action="modal-close">Cancel</button><button class="btn primary" type="submit" id="pwd-btn">Change password</button></div></form>`, true);
-  const form = m.querySelector("#pw-dialog");
-  form.querySelector("#pw-current").focus();
-  form.addEventListener("submit", async e => {
-    e.preventDefault();
-    if (await submitPasswordChange(form, form.querySelector("#pwd-err"), form.querySelector("#pwd-btn"))) {
-      closeModal(); toast("Password changed. Other devices were signed out.");
-    }
-  });
-}
-
-async function boot() {
-  hydrateIcons();
-  try {
-    const s = await api("GET", "auth/status");
-    if (s.setup_required) return showAuth("setup");
-    if (!s.authenticated) return showAuth("login");
-    showTab(requestedTab());
-  } catch (e) {
-    if (e instanceof AuthRequired) return;
-    document.getElementById("view-auth").hidden = false;
-    document.getElementById("view-auth").innerHTML = `<div class="empty-state">${esc(e.message)}</div>`;
-  }
-}
-boot();
+hydrateIcons();
+showTab(requestedTab());
 </script>
 </body>
 </html>

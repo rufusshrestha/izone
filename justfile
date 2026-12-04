@@ -20,7 +20,7 @@ fresh: _ensure-env
     #!/usr/bin/env bash
     set -euo pipefail
     echo "This removes the izone-web container and its data volume: your web password and saved weather location."
-    echo "Then it rebuilds from the current code and starts again (you'll choose a new password in the browser)."
+    echo "Then it rebuilds from the current code and starts again (you'll choose a new Settings password in the browser)."
     read -rp "Continue? [y/N] " ok
     [[ "$ok" =~ ^[Yy]([Ee][Ss])?$ ]] || { echo "Cancelled. Nothing was removed."; exit 0; }
     # -v removes the project's named volume (izone_izone-data), whatever the project is called.
@@ -64,7 +64,7 @@ status:
     @docker compose ps
     @just _url
 
-# Forget the web password; the next visitor chooses a new one (signs everyone out)
+# Forget the Settings password; the next person to open Settings chooses a new one
 reset-password:
     docker compose exec izone-web izone web reset-password -y
 
@@ -120,7 +120,7 @@ _wait:
       if curl -fs -o /dev/null "http://localhost:$port/api/auth/status"; then
         echo "✓ iZone web UI is running: http://localhost:$port"
         if curl -fs "http://localhost:$port/api/auth/status" | grep -q '"setup_required":true'; then
-          echo "  No password is set yet: open it now and choose one."
+          echo "  No Settings password is set yet: open Settings now and choose one."
         fi
         exit 0
       fi

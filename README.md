@@ -585,8 +585,8 @@ izone -v weather                     # raw JSON
 ```
 
 The location is never guessed from your IP address (that's wrong on a VPN). The first time,
-`izone weather` (or the web UI's weather card) asks for your suburb or town and offers the
-closest matches, with places in your own country and time zone first. Add a qualifier to
+`izone weather` asks for your suburb or town (in the web UI: **Settings → Weather location**)
+and offers the closest matches, with places in your own country and time zone first. Add a qualifier to
 narrow it down, e.g. `Springfield, QLD`. The choice is saved in
 `~/.config/izone/weather-location.json` and shared by the CLI and the web UI on the same computer.
 
@@ -617,9 +617,10 @@ autonomy. izone reads the inverter's Solar API directly (`GetPowerFlowRealtimeDa
 the separate `solar` tool doesn't need to run. The Solar API must be turned on in the
 inverter's settings.
 
-Until an address is set, the card shows **Solar not configured** with an address box
-(the `solar` tool's default, `192.168.1.60`, is shown as a suggestion; nothing is
-contacted until you press Connect). The address is tested before it's saved. To set it
+Until an address is set, the card shows **Solar not configured**, suggesting the `solar`
+tool's default address (`192.168.1.60`), and points to **Settings → Solar inverter**, where
+you enter the address and press Connect (nothing is contacted until then). The address is
+tested before it's saved. To set it
 in configuration instead (this also locks it in the web UI), use `solar_ip` in the config
 file or the `IZONE_SOLAR_IP` environment variable.
 
@@ -633,18 +634,24 @@ izone solar clear-address
 izone -v solar                       # raw JSON
 ```
 
-### Signing in
+### Settings password
 
-- There is no built-in password. The first time you open the web UI (or after
-  `izone web reset-password`) it asks you to choose one (10+ characters), then signs you in.
-- Until a password is set, **whoever opens the web UI first chooses it**. If you start it with
-  `--host 0.0.0.0` (or in Docker), open it straight away; the server log warns you while no
-  password is set.
-- 5 wrong passwords from one address lock that address out for 15 minutes; 20 failures across
-  all addresses within 15 minutes lock sign-in for everyone. Lockouts reset when the server restarts.
-- Sessions use a random token in an `HttpOnly`, `SameSite=Strict` cookie and last 7 days
-  (they end sooner if the server restarts, the password changes, or you sign out).
-  Changing the password signs out every other device.
+The web UI is open: anyone who can reach it can see the climate, weather and solar and use the
+controls (power, mode, fan, temperatures, zones, schedules, "Mark as cleaned"). Only the
+**Settings** tab is password-protected, along with the configuration in it (installer
+options, weather location, solar inverter, the password itself).
+
+- Opening Settings asks for the password every time. Leaving the tab locks it again straight
+  away: the browser keeps the password in memory only while Settings is open and sends it
+  with each Settings request, where the server checks it. There are no sessions or cookies.
+- There is no built-in password. The first time you open Settings (or after
+  `izone web reset-password`) it asks you to choose one (10+ characters).
+- Until a password is set, **whoever opens Settings first chooses it**. If you start the web UI
+  with `--host 0.0.0.0` (or in Docker), open Settings straight away; the server log warns you
+  while no password is set.
+- 5 wrong passwords from one address lock that address out of Settings for 15 minutes;
+  20 failures across all addresses within 15 minutes lock Settings for everyone. Lockouts reset
+  when the server restarts.
 
 The password is stored as an Argon2id hash, encrypted with AES-256-GCM:
 
@@ -655,7 +662,7 @@ The password is stored as an Argon2id hash, encrypted with AES-256-GCM:
 | Windows | `%APPDATA%\izone\web-password.enc` | Windows Credential Manager (`izone-web`) |
 
 ```bash
-izone web reset-password       # forget the password; the web UI asks for a new one (signs everyone out)
+izone web reset-password       # forget the Settings password; Settings asks for a new one
 izone web uninstall            # remove the service, password and key, empty folders
 ```
 
@@ -666,8 +673,7 @@ izone web uninstall            # remove the service, password and key, empty fol
 
 Traffic is plain HTTP. Use a VPN to reach it from outside your network, or put it behind an
 HTTPS reverse proxy (e.g. Caddy or nginx) before port-forwarding. Behind a proxy on the same
-machine, the client address is taken from `X-Forwarded-For` and the session cookie is marked
-`Secure` when `X-Forwarded-Proto: https` is set.
+machine, the client address is taken from `X-Forwarded-For` (used for the Settings lockout).
 
 ### Run as a service (Linux, systemd, no sudo)
 
@@ -685,7 +691,7 @@ A manual unit file is in `contrib/izone-web.service`.
 The easiest way is [`just`](https://github.com/casey/just) (`brew install just`):
 
 ```bash
-just up        # asks for anything missing (controller address, port), then starts it; choose a password in the browser
+just up        # asks for anything missing (controller address, port), then starts it
 just fresh     # start over: remove the container and data volume (password, weather location), rebuild, start
 just logs      # follow the logs
 just clean     # remove everything: container, image, data volume, .env, local web data, target/

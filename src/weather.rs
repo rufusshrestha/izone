@@ -281,7 +281,14 @@ fn get_json(client: &Client, url: &str, query: &[(&str, String)], what: &str) ->
         .query(query)
         .header(reqwest::header::USER_AGENT, concat!("izone/", env!("CARGO_PKG_VERSION")))
         .send()
-        .map_err(|e| format!("could not reach {}: {}", what, e))?;
+        // Plain words, no URL: these end up in the web UI.
+        .map_err(|e| {
+            if e.is_timeout() {
+                format!("{} didn't answer in time; try again later", what)
+            } else {
+                format!("couldn't reach {}; check the internet connection", what)
+            }
+        })?;
     let status = res.status();
     if !status.is_success() {
         let body = res.text().unwrap_or_default();
@@ -291,7 +298,7 @@ fn get_json(client: &Client, url: &str, query: &[(&str, String)], what: &str) ->
             .unwrap_or_else(|| status.to_string());
         return Err(format!("{} returned an error: {}", what, reason));
     }
-    res.json().map_err(|e| format!("unexpected reply from {}: {}", what, e))
+    res.json().map_err(|_| format!("{} sent an unexpected reply; try again later", what))
 }
 
 fn geocode_results(client: &Client, name: &str, count: u8, country_code: Option<&str>) -> Result<Vec<Value>, String> {
@@ -433,22 +440,38 @@ fn timezone_lookup(client: &Client) -> Result<Option<(String, Option<String>)>, 
 
 /// Where to get the weather for.
 pub fn location(client: &Client) -> Result<Location, WeatherError> {
-    let (setting, _) = setting();
-    let mut l = match setting {
-        Setting::Off => return Err(WeatherError::other("weather is turned off (weather_location = \"off\")")),
-        Setting::Coordinates(lat, lon) => {
-            Location { name: format!("{:.2}, {:.2}", lat, lon), latitude: lat, longitude: lon, source: String::new() }
-        }
-        Setting::Place(p) => geocode(client, &p)?,
-        Setting::Unset => {
-            return load_saved().ok_or_else(|| WeatherError {
-                message: "no weather location is set yet. Run `izone weather set-location <suburb or town>`, or set it in the web UI".into(),
-                needs_location: true,
-            });
-        }
+    match location_offline() {
+        Some(result) => result,
+        // A place name from the config file that hasn't been looked up yet (cached after).
+        None => match setting().0 {
+            Setting::Place(p) => {
+                let mut l = geocode(client, &p)?;
+                l.source = "config".into();
+                Ok(l)
+            }
+            _ => unreachable!("location_offline handles every other setting"),
+        },
+    }
+}
+
+/// The location if it's known without going online: a saved choice, coordinates, or a place
+/// name looked up before. None = it needs a lookup (call `location`).
+pub fn location_offline() -> Option<Result<Location, WeatherError>> {
+    let config = |mut l: Location| {
+        l.source = "config".into();
+        Some(Ok(l))
     };
-    l.source = "config".into();
-    Ok(l)
+    match setting().0 {
+        Setting::Off => Some(Err(WeatherError::other("weather is turned off (weather_location = \"off\")"))),
+        Setting::Coordinates(lat, lon) => {
+            config(Location { name: format!("{:.2}, {:.2}", lat, lon), latitude: lat, longitude: lon, source: String::new() })
+        }
+        Setting::Place(p) => config(load_cached(&format!("place:{}", p.to_lowercase()))?.0),
+        Setting::Unset => Some(load_saved().ok_or_else(|| WeatherError {
+            message: "no weather location is set yet. Run `izone weather set-location <suburb or town>`, or set it in the web UI".into(),
+            needs_location: true,
+        })),
+    }
 }
 
 /// Is weather turned off in the env var / config file?

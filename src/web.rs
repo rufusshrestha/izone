@@ -11,9 +11,6 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use aes_gcm::aead::rand_core::RngCore;
-use aes_gcm::aead::OsRng;
-
 use colored::Colorize;
 use reqwest::blocking::Client;
 use serde_json::{json, Map, Value};
@@ -89,19 +86,18 @@ impl WarningSamples {
 }
 
 // ----------------------------------------------------------------------------
-// Authentication state
+// Settings password
+//
+// Only the Settings tab (and the configuration it holds) is protected. There are no sessions
+// or cookies: the browser keeps the password in memory while Settings is open and sends it
+// with each Settings request, where it's checked every time. Leaving Settings forgets it.
 // ----------------------------------------------------------------------------
 
 const MAX_FAILURES: u32 = 5; // per client address
 const GLOBAL_MAX_FAILURES: usize = 20; // across all addresses, within LOCKOUT
 const LOCKOUT: Duration = Duration::from_secs(15 * 60);
-const SESSION_TTL: Duration = Duration::from_secs(7 * 24 * 3600); // 7 days
-const MAX_SESSIONS: usize = 100;
-const COOKIE: &str = "izone_session";
-
-struct Session {
-    expires: Instant,
-}
+/// Request header carrying the Settings password (percent-encoded, so any character works).
+const PASSWORD_HEADER: &str = "X-Izone-Password";
 
 #[derive(Default)]
 struct Failures {
@@ -111,7 +107,7 @@ struct Failures {
 
 /// The stored password hash, if one has been set.
 enum Credential {
-    Unset, // first run (or after reset-password): the web UI asks for a new password
+    Unset, // first run (or after reset-password): opening Settings asks for a new password
     Custom(String),
     Broken(String), // stored file exists but can't be read
 }
@@ -119,20 +115,16 @@ enum Credential {
 struct Auth {
     credential: Credential,
     stamp: Option<SystemTime>,
-    sessions: HashMap<String, Session>,
     failures: HashMap<IpAddr, Failures>,
     recent_failures: Vec<Instant>,
 }
 
+/// A rejected Settings request: (HTTP status, message, what the page should ask for).
+type Denied = (u16, String, Option<&'static str>);
+
 impl Auth {
     fn load() -> Auth {
-        let mut a = Auth {
-            credential: Credential::Unset,
-            stamp: None,
-            sessions: HashMap::new(),
-            failures: HashMap::new(),
-            recent_failures: Vec::new(),
-        };
+        let mut a = Auth { credential: Credential::Unset, stamp: None, failures: HashMap::new(), recent_failures: Vec::new() };
         a.reload();
         a
     }
@@ -146,21 +138,10 @@ impl Auth {
         };
     }
 
-    /// Pick up changes made outside this process (e.g. `izone web reset-password`);
-    /// any change signs everyone out.
+    /// Pick up changes made outside this process (e.g. `izone web reset-password`).
     fn refresh(&mut self) {
         if web_auth::credential_stamp() != self.stamp {
             self.reload();
-            self.sessions.clear();
-        }
-    }
-
-    /// The stored hash. Err((status, message, auth hint)) when there's nothing to check against.
-    fn hash(&self) -> Result<&str, (u16, String, Option<&'static str>)> {
-        match &self.credential {
-            Credential::Unset => Err((409, "No password is set yet. Choose one to continue.".to_string(), Some("setup"))),
-            Credential::Custom(h) => Ok(h),
-            Credential::Broken(e) => Err((500, e.clone(), None)),
         }
     }
 
@@ -206,33 +187,74 @@ impl Auth {
             MAX_FAILURES - f.count
         }
     }
+}
 
-    fn new_session(&mut self) -> String {
-        let now = Instant::now();
-        self.sessions.retain(|_, s| s.expires > now);
-        if self.sessions.len() >= MAX_SESSIONS {
-            // Drop the session closest to expiry.
-            if let Some(k) = self.sessions.iter().min_by_key(|(_, s)| s.expires).map(|(k, _)| k.clone()) {
-                self.sessions.remove(&k);
-            }
+/// Check the Settings password sent with a request. The (slow, deliberately) hash check runs
+/// without holding the lock, so other requests aren't kept waiting.
+fn check_password(ctx: &Ctx, ip: IpAddr, password: Option<&str>) -> Result<(), Denied> {
+    let hash = {
+        let mut auth = ctx.auth.lock().unwrap_or_else(|p| p.into_inner());
+        auth.refresh();
+        let hash = match &auth.credential {
+            Credential::Unset => return Err((401, "Choose a password for Settings first.".into(), Some("setup"))),
+            Credential::Broken(e) => return Err((500, e.clone(), None)),
+            Credential::Custom(h) => h.clone(),
+        };
+        if let Some(wait) = auth.locked_for(ip) {
+            println!("{} Settings password from {} refused (locked out)", "✗".red(), ip);
+            return Err((429, lockout_message(wait), Some("login")));
         }
-        let mut bytes = [0u8; 32];
-        OsRng.fill_bytes(&mut bytes);
-        let token: String = bytes.iter().map(|b| format!("{:02x}", b)).collect();
-        self.sessions.insert(token.clone(), Session { expires: now + SESSION_TTL });
-        token
+        hash
+    };
+    let Some(password) = password.filter(|p| !p.is_empty()) else {
+        return Err((401, "Enter the Settings password.".into(), Some("login")));
+    };
+    if web_auth::verify_password(password, &hash) {
+        ctx.auth.lock().unwrap_or_else(|p| p.into_inner()).failures.remove(&ip);
+        return Ok(());
     }
+    let left = ctx.auth.lock().unwrap_or_else(|p| p.into_inner()).record_failure(ip);
+    println!("{} wrong Settings password from {} ({} attempt(s) left)", "✗".red(), ip, left);
+    if left == 0 {
+        Err((429, lockout_message(LOCKOUT.as_secs()), Some("login")))
+    } else {
+        Err((401, format!("Wrong password. {} attempt{} left before a 15-minute lockout.", left, if left == 1 { "" } else { "s" }), Some("login")))
+    }
+}
 
-    fn session(&mut self, token: Option<&str>) -> Option<&mut Session> {
-        let token = token?;
-        let now = Instant::now();
-        let valid = self.sessions.get(token).map_or(false, |s| s.expires > now);
-        if !valid {
-            self.sessions.remove(token);
-            return None;
+/// The password from the request header (percent-decoded). None if missing or malformed.
+fn header_password(req: &Request) -> Option<String> {
+    percent_decode(&header(req, PASSWORD_HEADER)?)
+}
+
+/// Decode %XX escapes (as made by encodeURIComponent). None if malformed or not UTF-8.
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = s.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
         }
-        self.sessions.get_mut(token)
     }
+    String::from_utf8(out).ok()
+}
+
+/// Requests that need the Settings password: the Settings tab and the configuration in it.
+fn is_protected(method: &Method, path: &str) -> bool {
+    matches!(
+        (method, path),
+        (Method::Get, "/api/settings")
+            | (Method::Post, "/api/settings")
+            | (Method::Post, "/api/weather/search")
+            | (Method::Post, "/api/weather/location")
+            | (Method::Post, "/api/solar/config")
+    )
 }
 
 type ApiResult = Result<Value, (u16, String)>;
@@ -260,14 +282,14 @@ pub fn run(host: &str, port: u16) {
     println!("iZone web UI running at {}", format!("http://{}:{}/", shown_host, port).green().bold());
     println!("Controller: {}", &**IZONE_IP);
     match &auth.credential {
-        Credential::Unset => println!("Password: {} (open the address above to choose one)", "not set yet".yellow()),
-        Credential::Custom(_) => println!("Password: set, stored in {}", web_auth::storage_description()),
+        Credential::Unset => println!("Settings password: {} (you'll choose one the first time you open Settings)", "not set yet".yellow()),
+        Credential::Custom(_) => println!("Settings password: set, stored in {}", web_auth::storage_description()),
         Credential::Broken(e) => println!("{}", format!("Warning: {}", e).red()),
     }
     if auth.is_unset() && !loopback {
         println!(
             "{}",
-            "Warning: no password is set and this address is reachable from your network. Whoever opens it first chooses the password: open it now."
+            "Warning: no Settings password is set and this address is reachable from your network. Whoever opens Settings first chooses it: open Settings now."
                 .yellow()
                 .bold()
         );
@@ -335,18 +357,11 @@ fn hdr(name: &str, value: &str) -> Header {
 }
 
 fn respond_json(req: Request, status: u16, body: Value) {
-    respond_json_with(req, status, body, Vec::new())
-}
-
-fn respond_json_with(req: Request, status: u16, body: Value, extra: Vec<Header>) {
-    let mut resp = Response::from_string(body.to_string())
+    let resp = Response::from_string(body.to_string())
         .with_status_code(status)
         .with_header(hdr("Content-Type", "application/json; charset=utf-8"))
         .with_header(hdr("Cache-Control", "no-store"))
         .with_header(hdr("X-Content-Type-Options", "nosniff"));
-    for h in extra {
-        resp.add_header(h);
-    }
     let _ = req.respond(resp);
 }
 
@@ -408,26 +423,24 @@ fn handle(ctx: &Ctx, mut req: Request) {
         }
     }
 
-    // ---- Authentication ----
+    // ---- Settings password (everything else is open) ----
     let ip = client_ip(&req);
-    let token = cookie(&req, COOKIE);
-    let secure = header(&req, "X-Forwarded-Proto").map_or(false, |p| p.eq_ignore_ascii_case("https"));
+    let password = header_password(&req);
     match (&method, path.as_str()) {
-        (Method::Get, "/api/auth/status") => return auth_status(ctx, req, token.as_deref()),
-        (Method::Post, "/api/auth/setup") => return auth_setup(ctx, req, ip, &body, secure),
-        (Method::Post, "/api/auth/login") => return auth_login(ctx, req, ip, &body, secure),
-        (Method::Post, "/api/auth/logout") => return auth_logout(ctx, req, token.as_deref(), secure),
-        (Method::Post, "/api/auth/password") => return auth_change(ctx, req, ip, token.as_deref(), &body),
+        (Method::Get, "/api/auth/status") => return auth_status(ctx, req),
+        (Method::Post, "/api/auth/setup") => return auth_setup(ctx, req, ip, &body),
+        (Method::Post, "/api/auth/check") => {
+            return match check_password(ctx, ip, password.as_deref()) {
+                Ok(()) => respond_json(req, 200, json!({"ok": true, "data": null})),
+                Err(d) => deny(req, d),
+            };
+        }
+        (Method::Post, "/api/auth/password") => return auth_change(ctx, req, ip, password.as_deref(), &body),
         _ => {}
     }
-    {
-        let mut auth = ctx.auth.lock().unwrap_or_else(|p| p.into_inner());
-        auth.refresh();
-        if auth.is_unset() {
-            return respond_json(req, 401, json!({"ok": false, "error": "Choose a password to continue", "auth": "setup"}));
-        }
-        if auth.session(token.as_deref()).is_none() {
-            return respond_json(req, 401, json!({"ok": false, "error": "Please sign in", "auth": "login"}));
+    if is_protected(&method, &path) {
+        if let Err(d) = check_password(ctx, ip, password.as_deref()) {
+            return deny(req, d);
         }
     }
     *ctx.last_activity.lock().unwrap_or_else(|p| p.into_inner()) = Instant::now();
@@ -478,6 +491,8 @@ fn handle(ctx: &Ctx, mut req: Request) {
             (Method::Post, ["schedules", i]) => parse_index(i, MAX_SCHEDULES).and_then(|i| post_schedule(ctx, i, &body)),
             (Method::Post, ["schedules", i, "clear"]) => parse_index(i, MAX_SCHEDULES).and_then(|i| clear_schedule(ctx, i)),
             (Method::Post, ["settings"]) => post_setting(ctx, &body),
+            // "Mark as cleaned" on the Climate tab: an everyday action, so no password.
+            (Method::Post, ["filter-cleaned"]) => post_setting(ctx, &json!({"key": "ResetWarning", "value": "filter"})),
             _ => Err((404, "Not found".to_string())),
         }
     };
@@ -495,7 +510,7 @@ fn handle(ctx: &Ctx, mut req: Request) {
 }
 
 // ----------------------------------------------------------------------------
-// Authentication endpoints
+// Settings password endpoints
 // ----------------------------------------------------------------------------
 
 /// Client address. X-Forwarded-For is only trusted from a reverse proxy on this machine.
@@ -511,46 +526,30 @@ fn client_ip(req: &Request) -> IpAddr {
     peer
 }
 
-fn cookie(req: &Request, name: &str) -> Option<String> {
-    header(req, "Cookie")?.split(';').find_map(|kv| {
-        let (k, v) = kv.trim().split_once('=')?;
-        (k == name && !v.is_empty()).then(|| v.to_string())
-    })
-}
-
-fn session_cookie(token: &str, max_age: u64, secure: bool) -> Header {
-    hdr(
-        "Set-Cookie",
-        &format!(
-            "{}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{}",
-            COOKIE,
-            token,
-            max_age,
-            if secure { "; Secure" } else { "" }
-        ),
-    )
-}
-
 fn password_field<'a>(b: &'a Value, key: &str) -> Option<&'a str> {
     b.get(key).and_then(Value::as_str).filter(|s| s.len() <= 1024)
 }
 
 fn lockout_message(secs: u64) -> String {
     let mins = (secs + 59) / 60;
-    format!("Too many failed attempts. Try again in {} minute{}.", mins, if mins == 1 { "" } else { "s" })
+    format!("Too many wrong passwords. Try again in {} minute{}.", mins, if mins == 1 { "" } else { "s" })
 }
 
-fn auth_status(ctx: &Ctx, req: Request, token: Option<&str>) {
+fn deny(req: Request, (status, error, ask): Denied) {
+    respond_json(req, status, json!({"ok": false, "error": error, "auth": ask}))
+}
+
+/// {setup_required}: whether opening Settings should ask for a new password.
+fn auth_status(ctx: &Ctx, req: Request) {
     let mut auth = ctx.auth.lock().unwrap_or_else(|p| p.into_inner());
     auth.refresh();
     let setup_required = auth.is_unset();
-    let authenticated = !setup_required && auth.session(token).is_some();
     drop(auth);
-    respond_json(req, 200, json!({"ok": true, "data": {"authenticated": authenticated, "setup_required": setup_required}}))
+    respond_json(req, 200, json!({"ok": true, "data": {"setup_required": setup_required}}))
 }
 
-/// First run: choose the password. Only allowed while none is stored; signs the caller in.
-fn auth_setup(ctx: &Ctx, req: Request, ip: IpAddr, body: &Value, secure: bool) {
+/// First run: choose the Settings password. Only allowed while none is stored.
+fn auth_setup(ctx: &Ctx, req: Request, ip: IpAddr, body: &Value) {
     let Some(new) = password_field(body, "new") else {
         return respond_json(req, 400, json!({"ok": false, "error": "New password is required"}));
     };
@@ -562,128 +561,44 @@ fn auth_setup(ctx: &Ctx, req: Request, ip: IpAddr, body: &Value, secure: bool) {
     auth.refresh();
     if !auth.is_unset() {
         drop(auth);
-        println!("{} password setup from {} refused (already set)", "✗".red(), ip);
-        return respond_json(req, 409, json!({"ok": false, "error": "A password has already been set. Please sign in.", "auth": "login"}));
+        println!("{} Settings password setup from {} refused (already set)", "✗".red(), ip);
+        return respond_json(req, 409, json!({"ok": false, "error": "A password has already been set. Enter it to open Settings.", "auth": "login"}));
     }
     let saved = web_auth::hash_password(new).and_then(|h| web_auth::save_password_hash(&h));
     if let Err(e) = saved {
         drop(auth);
-        eprintln!("{} could not save the web password: {}", "✗".red(), e);
+        eprintln!("{} could not save the Settings password: {}", "✗".red(), e);
         return respond_json(req, 500, json!({"ok": false, "error": format!("Could not save the password: {}", e)}));
     }
     auth.reload();
-    auth.sessions.clear();
-    let token = auth.new_session();
     drop(auth);
-    println!("{} web password set from {}", "✓".green(), ip);
-    let cookie = session_cookie(&token, SESSION_TTL.as_secs(), secure);
-    respond_json_with(req, 200, json!({"ok": true, "data": null}), vec![cookie])
+    println!("{} Settings password set from {}", "✓".green(), ip);
+    respond_json(req, 200, json!({"ok": true, "data": null}))
 }
 
-fn auth_login(ctx: &Ctx, req: Request, ip: IpAddr, body: &Value, secure: bool) {
-    let Some(password) = password_field(body, "password") else {
-        return respond_json(req, 400, json!({"ok": false, "error": "Password is required"}));
+/// Change the Settings password: the current one in the header, {new} in the body.
+fn auth_change(ctx: &Ctx, req: Request, ip: IpAddr, current: Option<&str>, body: &Value) {
+    let Some(new) = password_field(body, "new") else {
+        return respond_json(req, 400, json!({"ok": false, "error": "New password is required"}));
     };
-    let mut auth = ctx.auth.lock().unwrap_or_else(|p| p.into_inner());
-    auth.refresh();
-    if let Some(wait) = auth.locked_for(ip) {
-        drop(auth);
-        println!("{} sign-in from {} refused (locked out)", "✗".red(), ip);
-        return respond_json(req, 429, json!({"ok": false, "error": lockout_message(wait), "retry_after": wait}));
+    if let Err(d) = check_password(ctx, ip, current) {
+        return deny(req, d);
     }
-    let hash = match auth.hash() {
-        Ok(h) => h.to_string(),
-        Err((status, e, hint)) => {
-            drop(auth);
-            return respond_json(req, status, json!({"ok": false, "error": e, "auth": hint}));
-        }
-    };
-    if web_auth::verify_password(password, &hash) {
-        auth.failures.remove(&ip);
-        let token = auth.new_session();
-        drop(auth);
-        println!("{} signed in from {}", "✓".green(), ip);
-        let cookie = session_cookie(&token, SESSION_TTL.as_secs(), secure);
-        respond_json_with(req, 200, json!({"ok": true, "data": null}), vec![cookie])
-    } else {
-        let left = auth.record_failure(ip);
-        drop(auth);
-        println!("{} failed sign-in from {} ({} attempt(s) left)", "✗".red(), ip, left);
-        if left == 0 {
-            respond_json(req, 429, json!({"ok": false, "error": lockout_message(LOCKOUT.as_secs()), "retry_after": LOCKOUT.as_secs()}))
-        } else {
-            respond_json(
-                req,
-                401,
-                json!({"ok": false, "error": format!("Wrong password. {} attempt{} left before a 15-minute lockout.", left, if left == 1 { "" } else { "s" })}),
-            )
-        }
-    }
-}
-
-fn auth_logout(ctx: &Ctx, req: Request, token: Option<&str>, secure: bool) {
-    if let Some(t) = token {
-        ctx.auth.lock().unwrap_or_else(|p| p.into_inner()).sessions.remove(t);
-    }
-    respond_json_with(req, 200, json!({"ok": true, "data": null}), vec![session_cookie("", 0, secure)])
-}
-
-fn auth_change(ctx: &Ctx, req: Request, ip: IpAddr, token: Option<&str>, body: &Value) {
-    let (Some(current), Some(new)) = (password_field(body, "current"), password_field(body, "new")) else {
-        return respond_json(req, 400, json!({"ok": false, "error": "Current and new password are required"}));
-    };
-    let mut auth = ctx.auth.lock().unwrap_or_else(|p| p.into_inner());
-    auth.refresh();
-    if auth.is_unset() {
-        drop(auth);
-        return respond_json(req, 401, json!({"ok": false, "error": "The password was reset. Choose a new one to continue.", "auth": "setup"}));
-    }
-    let Some(token) = token.filter(|t| auth.sessions.contains_key(*t)).map(str::to_string) else {
-        drop(auth);
-        return respond_json(req, 401, json!({"ok": false, "error": "Please sign in", "auth": "login"}));
-    };
-    if auth.session(Some(&token)).is_none() {
-        drop(auth);
-        return respond_json(req, 401, json!({"ok": false, "error": "Please sign in", "auth": "login"}));
-    }
-    if let Some(wait) = auth.locked_for(ip) {
-        drop(auth);
-        return respond_json(req, 429, json!({"ok": false, "error": lockout_message(wait), "retry_after": wait}));
-    }
-    let hash = match auth.hash() {
-        Ok(h) => h.to_string(),
-        Err((status, e, hint)) => {
-            drop(auth);
-            return respond_json(req, status, json!({"ok": false, "error": e, "auth": hint}));
-        }
-    };
-    if !web_auth::verify_password(current, &hash) {
-        let left = auth.record_failure(ip);
-        drop(auth);
-        println!("{} wrong current password from {} ({} attempt(s) left)", "✗".red(), ip, left);
-        let msg = if left == 0 { lockout_message(LOCKOUT.as_secs()) } else { format!("Current password is wrong. {} attempt{} left.", left, if left == 1 { "" } else { "s" }) };
-        return respond_json(req, if left == 0 { 429 } else { 401 }, json!({"ok": false, "error": msg}));
-    }
-    if new == current {
-        drop(auth);
+    if Some(new) == current {
         return respond_json(req, 400, json!({"ok": false, "error": "The new password must be different"}));
     }
     if let Err(e) = web_auth::check_new_password(new) {
-        drop(auth);
         return respond_json(req, 400, json!({"ok": false, "error": e}));
     }
-    let saved = web_auth::hash_password(new).and_then(|h| web_auth::save_password_hash(&h));
-    if let Err(e) = saved {
+    let mut auth = ctx.auth.lock().unwrap_or_else(|p| p.into_inner());
+    if let Err(e) = web_auth::hash_password(new).and_then(|h| web_auth::save_password_hash(&h)) {
         drop(auth);
-        eprintln!("{} could not save the new web password: {}", "✗".red(), e);
+        eprintln!("{} could not save the new Settings password: {}", "✗".red(), e);
         return respond_json(req, 500, json!({"ok": false, "error": format!("Could not save the new password: {}", e)}));
     }
     auth.reload();
-    auth.failures.remove(&ip);
-    // Sign out every other session; this one continues.
-    auth.sessions.retain(|k, _| *k == token);
     drop(auth);
-    println!("{} web password changed from {} (other sessions signed out)", "✓".green(), ip);
+    println!("{} Settings password changed from {}", "✓".green(), ip);
     respond_json(req, 200, json!({"ok": true, "data": null}))
 }
 
@@ -746,58 +661,94 @@ fn zone_count(sys: &Value) -> u8 {
 // ----------------------------------------------------------------------------
 
 const WEATHER_TTL: Duration = Duration::from_secs(10 * 60);
-const WEATHER_RETRY: Duration = Duration::from_secs(60); // after an error
+const WEATHER_RETRY: Duration = Duration::from_secs(60); // after an error (or while stale)
+const WEATHER_STALE_MAX: u64 = 3 * 3600; // keep showing the last forecast this long when offline
+
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
 
 /// Always "succeeds": problems are reported in the payload so the card can explain them.
-/// {weather, error, needs_location, loading, locked_by, off}
+/// {weather, fetched_at, stale, error, needs_location, loading, locked_by, off}
+/// stale = the weather service can't be reached, so this is the last forecast (from fetched_at).
 ///
-/// Never makes a request while holding a lock other requests need: a slow weather service
-/// must not tie up the web server's few worker threads (or the AC controls).
+/// Never makes a request while holding a lock other requests need, and only one request to
+/// the weather service at a time: a slow or unreachable service must not tie up the web
+/// server's few worker threads (or the AC controls).
 fn get_weather(ctx: &Ctx) -> Value {
     let locked_by = weather::location_locked_by();
     let problem = |e: weather::WeatherError| {
         if !e.needs_location && !weather::turned_off() {
             eprintln!("{} weather: {}", "✗".red(), e.message);
         }
-        json!({"weather": null, "error": sentence(&e.message), "needs_location": e.needs_location, "loading": false,
-               "locked_by": locked_by, "off": weather::turned_off()})
+        json!({"weather": null, "fetched_at": null, "stale": false, "error": sentence(&e.message), "needs_location": e.needs_location,
+               "loading": false, "locked_by": locked_by, "off": weather::turned_off()})
     };
-    // Where: cheap (a saved file, or a cached lookup), and re-read every time, so a location
-    // changed with `izone weather set-location` shows up straight away.
-    let location = match weather::location(&ctx.client) {
-        Ok(l) => l,
-        Err(e) => return problem(e), // not cached: nothing slow happened
+    let loading = || {
+        json!({"weather": null, "fetched_at": null, "stale": false, "error": "Loading the weather…", "needs_location": false,
+               "loading": true, "locked_by": locked_by, "off": false})
     };
-    let cached = |ctx: &Ctx| -> Option<(bool, Value)> {
+    let cached = |ctx: &Ctx, location: &weather::Location| -> Option<(bool, Value)> {
         let cache = ctx.weather.lock().unwrap_or_else(|p| p.into_inner());
         let (at, loc, v) = cache.as_ref()?;
-        if *loc != location {
+        if loc != location {
             return None;
         }
-        let ttl = if v["weather"].is_null() { WEATHER_RETRY } else { WEATHER_TTL };
+        let ttl = if v["weather"].is_null() || v["stale"] == true { WEATHER_RETRY } else { WEATHER_TTL };
         Some((at.elapsed() < ttl, v.clone()))
     };
-    if let Some((true, v)) = cached(ctx) {
-        return v;
+    // Where, without going online when possible (a saved file or a cached lookup). Re-read
+    // every time, so a location changed with `izone weather set-location` shows up at once.
+    let known = match weather::location_offline() {
+        Some(Ok(l)) => Some(l),
+        Some(Err(e)) => return problem(e),
+        None => None, // a config place name not looked up yet: done below, one at a time
+    };
+    if let Some(l) = &known {
+        if let Some((true, v)) = cached(ctx, l) {
+            return v;
+        }
     }
-    // One fetch at a time. Everyone else gets the previous result (or "loading") right away.
+    // One request at a time. Everyone else gets the previous result (or "loading") right away.
     let _fetching = match ctx.weather_fetch.try_lock() {
         Ok(g) => g,
         Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
         Err(std::sync::TryLockError::WouldBlock) => {
-            return match cached(ctx) {
-                Some((_, v)) if !v["weather"].is_null() => v,
-                _ => json!({"weather": null, "error": "Loading the weather…", "needs_location": false, "loading": true,
-                            "locked_by": locked_by, "off": false}),
-            };
+            return known
+                .and_then(|l| cached(ctx, &l))
+                .map(|(_, v)| v)
+                .filter(|v| !v["weather"].is_null())
+                .unwrap_or_else(loading);
         }
     };
-    if let Some((true, v)) = cached(ctx) {
-        return v; // filled in while we waited for our turn
-    }
+    let location = match known {
+        Some(l) => l,
+        None => match weather::location(&ctx.client) {
+            Ok(l) => l,
+            Err(e) => return problem(e),
+        },
+    };
+    let previous = match cached(ctx, &location) {
+        Some((true, v)) => return v, // filled in while we waited for our turn
+        Some((false, v)) => Some(v),
+        None => None,
+    };
     let v = match weather::forecast(&ctx.client, location.clone()) {
-        Ok(w) => json!({"weather": w, "error": null, "needs_location": false, "loading": false, "locked_by": locked_by, "off": false}),
-        Err(e) => problem(e),
+        Ok(w) => json!({"weather": w, "fetched_at": unix_now(), "stale": false, "error": null, "needs_location": false,
+                        "loading": false, "locked_by": locked_by, "off": false}),
+        Err(e) => {
+            // Offline: keep showing the last forecast for a while, marked as such, not nothing.
+            let recent = |p: &Value| !p["weather"].is_null() && unix_now().saturating_sub(p["fetched_at"].as_u64().unwrap_or(0)) < WEATHER_STALE_MAX;
+            match previous.filter(recent) {
+                Some(mut p) => {
+                    eprintln!("{} weather: {} (showing the last forecast)", "✗".red(), e.message);
+                    p["stale"] = json!(true);
+                    p["error"] = json!(sentence(&e.message));
+                    p
+                }
+                None => problem(e),
+            }
+        }
     };
     *ctx.weather.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), location, v.clone()));
     v
@@ -824,15 +775,17 @@ fn post_weather_location(ctx: &Ctx, body: &Value) -> ApiResult {
 // Solar (Fronius inverter; see solar.rs)
 // ----------------------------------------------------------------------------
 
-const SOLAR_TTL: Duration = Duration::from_secs(10);
+const SOLAR_TTL: Duration = Duration::from_secs(4); // the page asks every 5 s
+const SOLAR_STALE_MAX: u64 = 10 * 60; // keep showing the last reading this long if the inverter stops answering
 
-/// Always "succeeds": {configured, address, locked_by, hint, reading, error, loading}.
+/// Always "succeeds": {configured, address, locked_by, hint, reading, read_at, stale, error, loading}.
+/// stale = the inverter isn't answering, so this is its last reading (from read_at).
 /// Like the weather, never waits on the inverter while holding a lock others need.
 fn get_solar(ctx: &Ctx) -> Value {
     let locked_by = solar::locked_by();
     let base = |address: Option<&str>| {
         json!({"configured": address.is_some(), "address": address.map(|a| a.split("://").nth(1).unwrap_or(a)),
-               "locked_by": locked_by, "hint": solar::ADDRESS_HINT, "reading": null, "error": null, "loading": false})
+               "locked_by": locked_by, "hint": solar::ADDRESS_HINT, "reading": null, "read_at": null, "stale": false, "error": null, "loading": false})
     };
     let address = match solar::address() {
         Ok(Some(a)) => a,
@@ -865,10 +818,24 @@ fn get_solar(ctx: &Ctx) -> Value {
     if let Some((true, v)) = cached(ctx) {
         return v;
     }
+    let previous = cached(ctx).map(|(_, v)| v);
     let mut v = base(Some(&address));
     match solar::read(&ctx.solar_client, &address) {
-        Ok(r) => v["reading"] = json!(r),
-        Err(e) => v["error"] = json!(sentence(&e)),
+        Ok(r) => {
+            v["reading"] = json!(r);
+            v["read_at"] = json!(unix_now());
+        }
+        Err(e) => {
+            // Inverter not answering (e.g. it's off): keep the last reading for a few minutes,
+            // marked as not updating, rather than dropping the card straight away.
+            let recent = |p: &Value| !p["reading"].is_null() && unix_now().saturating_sub(p["read_at"].as_u64().unwrap_or(0)) < SOLAR_STALE_MAX;
+            if let Some(p) = previous.filter(recent) {
+                v["reading"] = p["reading"].clone();
+                v["read_at"] = p["read_at"].clone();
+                v["stale"] = json!(true);
+            }
+            v["error"] = json!(sentence(&e));
+        }
     }
     *ctx.solar.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), address, v.clone()));
     v
@@ -1412,6 +1379,29 @@ fn post_setting(ctx: &Ctx, b: &Value) -> ApiResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_password_header() {
+        assert_eq!(percent_decode("correct%20horse%20battery").as_deref(), Some("correct horse battery"));
+        assert_eq!(percent_decode("p%C3%A4ss%F0%9F%94%91w0rd").as_deref(), Some("päss🔑w0rd"), "UTF-8 from encodeURIComponent");
+        assert_eq!(percent_decode("plain").as_deref(), Some("plain"));
+        assert_eq!(percent_decode("bad%2"), None);
+        assert_eq!(percent_decode("bad%zz"), None);
+        assert_eq!(percent_decode("%FF%FE"), None, "not UTF-8");
+    }
+
+    #[test]
+    fn only_settings_are_protected() {
+        for (m, p) in [(Method::Get, "/api/settings"), (Method::Post, "/api/settings"), (Method::Post, "/api/weather/search"),
+                       (Method::Post, "/api/weather/location"), (Method::Post, "/api/solar/config")] {
+            assert!(is_protected(&m, p), "{} {} should need the password", m, p);
+        }
+        for (m, p) in [(Method::Get, "/api/system"), (Method::Post, "/api/system"), (Method::Get, "/api/zones"), (Method::Post, "/api/zones/1"),
+                       (Method::Get, "/api/schedules"), (Method::Post, "/api/schedules/0"), (Method::Post, "/api/filter-cleaned"),
+                       (Method::Get, "/api/weather"), (Method::Get, "/api/solar")] {
+            assert!(!is_protected(&m, p), "{} {} should be open", m, p);
+        }
+    }
 
     /// Feed (seconds, warning) samples and return the steady warning at the last sample's time.
     fn steady_after(samples: &[(u64, &str)]) -> String {

@@ -145,7 +145,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("web", &["izone web                  # open http://localhost:8080", "izone web --port 9000", "izone web --host 0.0.0.0    # reachable from your network"]),
     ("web install-service", &["izone web --host 0.0.0.0 install-service   # Linux: systemd user service on port 8080"]),
     ("web uninstall", &["izone web uninstall        # removes the service, password and key (asks to confirm)"]),
-    ("web reset-password", &["izone web reset-password   # forget the password; the web UI asks for a new one (asks to confirm)", "izone web reset-password -y"]),
+    ("web reset-password", &["izone web reset-password   # forget the Settings password; Settings asks for a new one (asks to confirm)", "izone web reset-password -y"]),
     ("weather", &["izone weather", "izone w --hours 11", "izone weather set-location Sydney", "izone -v weather   # raw JSON"]),
     ("weather set-location", &["izone weather set-location Sydney", "izone weather set-location -33.87,151.21"]),
     ("solar", &["izone solar", "izone solar -w        # refresh every 5 s", "izone pv -w 2", "izone -v solar        # raw JSON"]),

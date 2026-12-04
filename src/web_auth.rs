@@ -2,12 +2,12 @@
 //
 // Password handling for `izone web`.
 //
-// - There is no built-in password. Until one is stored, the web UI asks the first visitor to
-//   choose one.
+// - It protects the web UI's Settings tab only. There is no built-in password: until one is
+//   stored, opening Settings asks for a new one.
 // - The password is stored as an Argon2id hash, encrypted with AES-256-GCM, in the user's
 //   config directory. The 256-bit key is kept separately: macOS Keychain, Windows Credential
 //   Manager, or a 0600 key file under the user's local data directory on Linux. No sudo needed.
-// - `izone web reset-password` deletes both, so the next visitor chooses a new password.
+// - `izone web reset-password` deletes both, so the next person to open Settings chooses one.
 
 use std::fs;
 use std::io::Write;
