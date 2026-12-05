@@ -89,14 +89,8 @@ fn ask_controller(config_file: Option<std::path::PathBuf>) -> Option<String> {
     }
 }
 
-/// Pick one of several items by number (Enter = the first). Prompts on stderr.
-pub fn choose(count: usize) -> usize {
-    loop {
-        let a = ask(&format!("Pick 1-{} [1]: ", count));
-        match a.parse::<usize>() {
-            _ if a.is_empty() => return 0,
-            Ok(n) if (1..=count).contains(&n) => return n - 1,
-            _ => eprintln!("Enter a number from 1 to {}, or press Enter for 1.", count),
-        }
-    }
+/// Choose one of several labels with the menu (numbered 1..N). None if cancelled.
+pub fn choose(title: &str, labels: &[String]) -> Option<usize> {
+    let items: Vec<(String, String)> = labels.iter().enumerate().map(|(i, l)| ((i + 1).to_string(), l.clone())).collect();
+    progress::pick(title, &items, 0)
 }

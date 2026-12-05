@@ -326,12 +326,17 @@ pub(crate) fn setup_step(near: Option<std::net::Ipv4Addr>) {
             }
         }
         many => {
-            eprintln!("{} Found {} Fronius inverters:", "✓".green(), many.len());
-            for (i, ip) in many.iter().enumerate() {
-                eprintln!("  {} {}", format!("{}.", i + 1).bold(), ip);
-            }
-            if try_connect(&many[crate::setup::choose(many.len())].to_string(), false).is_ok() {
-                return;
+            let labels: Vec<String> = many.iter().map(|ip| ip.to_string()).collect();
+            match crate::setup::choose(&format!("Found {} Fronius inverters:", many.len()), &labels) {
+                Some(i) => {
+                    if try_connect(&labels[i], false).is_ok() {
+                        return;
+                    }
+                }
+                None => {
+                    eprintln!("{} Solar inverter: skipped. Set it later with `izone setup` or `izone solar set-address`.", "•".cyan());
+                    return;
+                }
             }
         }
     }

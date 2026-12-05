@@ -884,7 +884,7 @@ fn main() {
             match action {
                 ZoneAction::Status => {
                     if let Some(zone_name) = args.name {
-                        zones::control_zone(&client, &zone_name.to_lowercase(), "status", None);
+                        zones::control_zone(&client, &zone_name, "status", None);
                     } else {
                         eprintln!("Error: 'izone zone status' requires a zone name. Did you mean 'izone zone summary'?");
                         helpers::exit_with_usage();
@@ -892,7 +892,7 @@ fn main() {
                 }
                 ZoneAction::Temp => {
                     if let Some(zone_name) = args.name {
-                        zones::control_zone(&client, &zone_name.to_lowercase(), "temp", None);
+                        zones::control_zone(&client, &zone_name, "temp", None);
                     } else {
                         eprintln!("Error: 'izone zone temp' requires a zone name.");
                         helpers::exit_with_usage();
@@ -900,7 +900,7 @@ fn main() {
                 }
                 ZoneAction::On => {
                     if let Some(zone_name) = args.name {
-                        zones::control_zone(&client, &zone_name.to_lowercase(), "on", None);
+                        zones::control_zone(&client, &zone_name, "on", None);
                     } else {
                         eprintln!("Error: 'izone zone on' requires a zone name.");
                         helpers::exit_with_usage();
@@ -908,7 +908,7 @@ fn main() {
                 }
                 ZoneAction::Off => {
                     if let Some(zone_name) = args.name {
-                        zones::control_zone(&client, &zone_name.to_lowercase(), "off", None);
+                        zones::control_zone(&client, &zone_name, "off", None);
                     } else {
                         eprintln!("Error: 'izone zone off' requires a zone name.");
                         helpers::exit_with_usage();
@@ -916,7 +916,7 @@ fn main() {
                 }
                 ZoneAction::Open => {
                     if let Some(zone_name) = args.name {
-                        zones::control_zone(&client, &zone_name.to_lowercase(), "open", None);
+                        zones::control_zone(&client, &zone_name, "open", None);
                     } else {
                         eprintln!("Error: 'izone zone open' requires a zone name.");
                         helpers::exit_with_usage();
@@ -924,7 +924,7 @@ fn main() {
                 }
                 ZoneAction::Auto => {
                     if let Some(zone_name) = args.name {
-                        zones::control_zone(&client, &zone_name.to_lowercase(), "auto", None);
+                        zones::control_zone(&client, &zone_name, "auto", None);
                     } else {
                         eprintln!("Error: 'izone zone auto' requires a zone name.");
                         helpers::exit_with_usage();
@@ -932,7 +932,7 @@ fn main() {
                 }
                 ZoneAction::Override => {
                     if let Some(zone_name) = args.name {
-                        zones::control_zone(&client, &zone_name.to_lowercase(), "override", None);
+                        zones::control_zone(&client, &zone_name, "override", None);
                     } else {
                         eprintln!("Error: 'izone zone override' requires a zone name.");
                         helpers::exit_with_usage();
@@ -940,7 +940,7 @@ fn main() {
                 }
                 ZoneAction::Constant => {
                     if let Some(zone_name) = args.name {
-                        zones::control_zone(&client, &zone_name.to_lowercase(), "constant", None);
+                        zones::control_zone(&client, &zone_name, "constant", None);
                     } else {
                         eprintln!("Error: 'izone zone constant' requires a zone name.");
                         helpers::exit_with_usage();
@@ -948,7 +948,7 @@ fn main() {
                 }
                 ZoneAction::SetSetpoint { temperature } => {
                     if let Some(zone_name) = args.name {
-                        zones::control_zone(&client, &zone_name.to_lowercase(), "set_setpoint", Some(&temperature));
+                        zones::control_zone(&client, &zone_name, "set_setpoint", Some(&temperature));
                     } else {
                         eprintln!("Error: 'izone zone set-setpoint' requires a zone name.");
                         helpers::exit_with_usage();
@@ -956,7 +956,7 @@ fn main() {
                 }
                 ZoneAction::SetMaxAir { percentage } => {
                     if let Some(zone_name) = args.name {
-                        zones::control_zone(&client, &zone_name.to_lowercase(), "set_max_air", Some(&percentage));
+                        zones::control_zone(&client, &zone_name, "set_max_air", Some(&percentage));
                     } else {
                         eprintln!("Error: 'izone zone set-max-air' requires a zone name.");
                         helpers::exit_with_usage();
@@ -964,7 +964,7 @@ fn main() {
                 }
                 ZoneAction::SetMinAir { percentage } => {
                     if let Some(zone_name) = args.name {
-                        zones::control_zone(&client, &zone_name.to_lowercase(), "set_min_air", Some(&percentage));
+                        zones::control_zone(&client, &zone_name, "set_min_air", Some(&percentage));
                     } else {
                         eprintln!("Error: 'izone zone set-min-air' requires a zone name.");
                         helpers::exit_with_usage();
@@ -972,7 +972,7 @@ fn main() {
                 }
                 ZoneAction::SetName { new_name } => {
                     if let Some(zone_name) = args.name {
-                        zones::control_zone(&client, &zone_name.to_lowercase(), "set_name", Some(&new_name));
+                        zones::control_zone(&client, &zone_name, "set_name", Some(&new_name));
                     } else {
                         eprintln!("Error: 'izone zone set-name' requires a zone name.");
                         helpers::exit_with_usage();
@@ -987,7 +987,7 @@ fn main() {
                 }
                 ZoneAction::SetBalanceMax { percentage } => {
                     if let Some(zone_name) = args.name {
-                        zones::set_zone_balance_max(&client, &zone_name.to_lowercase(), percentage);
+                        zones::set_zone_balance_max(&client, &zone_name, percentage);
                     } else {
                         eprintln!("Error: 'izone zone set-balance-max' requires a zone name.");
                         helpers::exit_with_usage();
@@ -995,7 +995,7 @@ fn main() {
                 }
                 ZoneAction::SetBalanceMin { percentage } => {
                     if let Some(zone_name) = args.name {
-                        zones::set_zone_balance_min(&client, &zone_name.to_lowercase(), percentage);
+                        zones::set_zone_balance_min(&client, &zone_name, percentage);
                     } else {
                         eprintln!("Error: 'izone zone set-balance-min' requires a zone name.");
                         helpers::exit_with_usage();
@@ -1003,7 +1003,7 @@ fn main() {
                 }
                 ZoneAction::SetDamperSkip { enable } => {
                     if let Some(zone_name) = args.name {
-                        zones::set_zone_damper_skip(&client, &zone_name.to_lowercase(), enable);
+                        zones::set_zone_damper_skip(&client, &zone_name, enable);
                     } else {
                         eprintln!("Error: 'izone zone set-damper-skip' requires a zone name.");
                         helpers::exit_with_usage();
@@ -1016,7 +1016,7 @@ fn main() {
                             helpers::exit_with_usage();
                         }
                         let calibration_val = (calibration * 10.0).round() as i8;
-                        zones::set_zone_sensor_calibration(&client, &zone_name.to_lowercase(), calibration_val);
+                        zones::set_zone_sensor_calibration(&client, &zone_name, calibration_val);
                     } else {
                         eprintln!("Error: 'izone zone set-sensor-calibration' requires a zone name.");
                         helpers::exit_with_usage();
@@ -1024,7 +1024,7 @@ fn main() {
                 }
                 ZoneAction::SetBypass { enable } => {
                     if let Some(zone_name) = args.name {
-                        zones::set_zone_bypass(&client, &zone_name.to_lowercase(), enable);
+                        zones::set_zone_bypass(&client, &zone_name, enable);
                     } else {
                         eprintln!("Error: 'izone zone set-bypass' requires a zone name.");
                         helpers::exit_with_usage();
@@ -1032,7 +1032,7 @@ fn main() {
                 }
                 ZoneAction::SetArea { area } => {
                     if let Some(zone_name) = args.name {
-                        zones::set_zone_area(&client, &zone_name.to_lowercase(), area);
+                        zones::set_zone_area(&client, &zone_name, area);
                     } else {
                         eprintln!("Error: 'izone zone set-area' requires a zone name.");
                         helpers::exit_with_usage();

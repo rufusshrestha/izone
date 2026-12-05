@@ -68,49 +68,99 @@ fn squash(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-/// Pick a zone by number, by name (ignoring case, spaces and punctuation), or by the unique
-/// beginning of a name. Names come from the controller. Returns (index, name tidied for display).
-pub fn find_zone(client: &Client, input: &str) -> Result<(u8, String), String> {
-    find_zone_raw(client, input).map(|(i, n)| (i, crate::helpers::pretty_name(&n)))
+/// The words of a name, squashed: "Kid's Den" -> ["kids", "den"]; "Lounge/Dinin" ->
+/// ["kitchen", "famil"]. Words are split at spaces, `_`, `-` and `/`.
+fn words(s: &str) -> Vec<String> {
+    s.split(|c: char| c.is_whitespace() || matches!(c, '_' | '-' | '/')).map(squash).filter(|w| !w.is_empty()).collect()
 }
 
-fn find_zone_raw(client: &Client, input: &str) -> Result<(u8, String), String> {
-    let count = zone_count(client)?;
+/// Pick a zone by number, or by name (names come from the controller), in this order: the exact
+/// name (ignoring case, spaces and punctuation), the start of the name, then the start of any word
+/// in it ("den" finds "Kid's Den"). Several zones matching at the same step is never guessed.
+/// Returns (index, name tidied for display).
+pub fn find_zone(client: &Client, input: &str) -> Result<(u8, String), String> {
+    match find_zone_raw(client, input) {
+        Ok((i, n)) => Ok((i, crate::helpers::pretty_name(&n))),
+        Err(Miss::Several(many)) => Err(several_message(input, &many)),
+        Err(Miss::Other(e)) => Err(e),
+    }
+}
+
+/// Why a name didn't pick exactly one zone.
+enum Miss {
+    /// Several zones matched equally well: (index, stored name).
+    Several(Vec<(u8, String)>),
+    Other(String),
+}
+
+fn several_message(input: &str, many: &[(u8, String)]) -> String {
+    format!(
+        "'{}' matches more than one zone: {}. Type more of the name, or the zone number.",
+        input,
+        many.iter().map(|(i, n)| format!("{}={}", i, crate::helpers::pretty_name(n))).collect::<Vec<_>>().join(", ")
+    )
+}
+
+fn find_zone_raw(client: &Client, input: &str) -> Result<(u8, String), Miss> {
+    let count = zone_count(client).map_err(Miss::Other)?;
     let input = input.trim();
     let listing = |all: &[(u8, String)]| all.iter().map(|(i, n)| format!("{}={}", i, crate::helpers::pretty_name(n))).collect::<Vec<_>>().join(", ");
     if !input.is_empty() && input.chars().all(|c| c.is_ascii_digit()) {
         return match input.parse::<u8>() {
-            Ok(i) if i < count => Ok((i, zone_name_at(client, i)?)),
-            _ => Err(format!("There's no zone {} (this system has zones 0-{}; see `izone zone`).", input, count.saturating_sub(1))),
+            Ok(i) if i < count => Ok((i, zone_name_at(client, i).map_err(Miss::Other)?)),
+            _ => Err(Miss::Other(format!("There's no zone {} (this system has zones 0-{}; see `izone zone`).", input, count.saturating_sub(1)))),
         };
     }
     let want = squash(input);
     let mut all = Vec::new();
     for i in 0..count {
-        let name = zone_name_at(client, i)?;
+        let name = zone_name_at(client, i).map_err(Miss::Other)?;
         if !want.is_empty() && squash(&name) == want {
             return Ok((i, name)); // exact match: no need to read the rest
         }
         all.push((i, name));
     }
-    let starts: Vec<&(u8, String)> = all.iter().filter(|(_, n)| !want.is_empty() && squash(n).starts_with(&want)).collect();
-    match starts.as_slice() {
-        [one] => Ok((*one).clone()),
-        [] => Err(format!("Unknown zone '{}'. Zones on your controller (number=name): {}", input, listing(&all))),
-        many => Err(format!(
-            "'{}' matches more than one zone: {}. Type more of the name, or the zone number.",
-            input,
-            many.iter().map(|(i, n)| format!("{}={}", i, crate::helpers::pretty_name(n))).collect::<Vec<_>>().join(", ")
-        )),
+    if want.is_empty() {
+        return Err(Miss::Other(format!("Unknown zone '{}'. Zones on your controller (number=name): {}", input, listing(&all))));
     }
+    // The start of the whole name, else the start of any word in it.
+    for matches in [
+        all.iter().filter(|(_, n)| squash(n).starts_with(&want)).collect::<Vec<_>>(),
+        all.iter().filter(|(_, n)| words(n).iter().any(|w| w.starts_with(&want))).collect::<Vec<_>>(),
+    ] {
+        match matches.as_slice() {
+            [] => continue,
+            [one] => return Ok((*one).clone()),
+            many => return Err(Miss::Several(many.iter().map(|m| (*m).clone()).collect())),
+        }
+    }
+    Err(Miss::Other(format!("Unknown zone '{}'. Zones on your controller (number=name): {}", input, listing(&all))))
 }
 
-/// `find_zone`, or explain and exit.
+/// `find_zone`, for a person at the CLI: if several zones match, they choose from a menu; any
+/// other problem is explained and the program exits.
 pub fn find_zone_or_exit(client: &Client, input: &str) -> (u8, String) {
-    find_zone(client, input).unwrap_or_else(|e| {
-        eprintln!("{}", format!("Error: {}", e).red());
-        crate::helpers::exit_with_usage();
-    })
+    match find_zone_raw(client, input) {
+        Ok((i, n)) => (i, crate::helpers::pretty_name(&n)),
+        Err(Miss::Several(many)) if crate::progress::interactive() => {
+            let items: Vec<(String, String)> = many.iter().map(|(i, n)| (i.to_string(), crate::helpers::pretty_name(n))).collect();
+            match crate::progress::pick(&format!("'{}' matches more than one zone:", input), &items, 0) {
+                Some(k) => (many[k].0, items[k].1.clone()),
+                None => {
+                    eprintln!("Cancelled.");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Err(Miss::Several(many)) => {
+            eprintln!("{}", format!("Error: {}", several_message(input, &many)).red());
+            crate::helpers::exit_with_usage();
+        }
+        Err(Miss::Other(e)) => {
+            eprintln!("{}", format!("Error: {}", e).red());
+            crate::helpers::exit_with_usage();
+        }
+    }
 }
 
 pub fn control_zone(client: &Client, zone_name: &str, action: &str, value: Option<&str>) {
@@ -928,7 +978,15 @@ pub fn get_all_zones_summary(client: &Client) {
 }
 #[cfg(test)]
 mod zone_name_tests {
-    use super::squash;
+    use super::{squash, words};
+
+    #[test]
+    fn name_words() {
+        assert_eq!(words("Kid's Den"), vec!["kids", "den"]);
+        assert_eq!(words("Lounge/Dinin"), vec!["kitchen", "famil"]);
+        assert_eq!(words("Guest_Room"), vec!["guest", "room"]);
+        assert_eq!(words("  Work - Room "), vec!["work", "room"]);
+    }
 
     #[test]
     fn names_match_loosely() {

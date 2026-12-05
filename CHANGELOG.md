@@ -5,6 +5,21 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.6.5] - 2026-12-05
+
+### Changed
+- Zone names also match the start of any word in the name, so `izone zone den` finds a zone
+  called "Kid's Den" and `famil` finds "Lounge/Dinin". Order: exact name, start of the name,
+  start of a word; several zones matching at the same step is never guessed.
+- An unknown zone name is reported as typed (it was shown lowercased).
+- When a name matches several zones, or setup finds several places or inverters, a menu lets you
+  choose: ↑/↓ to move, type a number to jump to it, Enter to choose, Esc to cancel. In scripts
+  the matches are listed instead. (Uses the `crossterm` library to read keys.)
+- `CONFIG.md` rewritten for how configuration works now: nothing built in, first-run setup and
+  `izone discover`, environment variables, and all config keys (`izone_ip`, `solar_ip`,
+  `weather_location`, `metrics_url`). It still described the removed default address and called
+  `IZONE_IP` a future enhancement.
+
 ## [1.6.4] - 2026-12-05
 
 ### Changed
@@ -15,7 +30,7 @@ All notable changes to the iZone CLI project.
 - Zone names are tidied for display in the CLI and web UI (the stored name isn't changed):
   `_` and `-` become spaces and each word, and each part after a `/`, starts with a capital,
   e.g. `master_bed` -> Master Bed, `guest-room` -> Guest Room, `kitchen/family` ->
-  Lounge/Dininy. The rest is kept as stored ("TV Room", "Kid's Den").
+  Lounge/Dininy. The rest is kept as stored ("TV Room", "Sam's Den").
 - `izone zone <zone> temp` reads "Temperature in Guest Room: 24.3°C" (was "Guest Room Room
   Temperature").
 

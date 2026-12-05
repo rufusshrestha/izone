@@ -139,7 +139,7 @@ static NETWORK_ERROR: AtomicBool = AtomicBool::new(false);
 
 /// A zone name tidied for display (the controller's stored name isn't changed): `_` and `-`
 /// become spaces, and each word, and each part after a `/`, starts with a capital. The rest is
-/// left as it is, so "TV room" stays "TV Room" and "Kid's Den" keeps its apostrophe.
+/// left as it is, so "TV room" stays "TV Room" and "Sam's Den" keeps its apostrophe.
 /// "master_bed" -> "Master Bed", "guest-room" -> "Guest Room", "kitchen/family" -> "Lounge/Dininy".
 pub fn pretty_name(name: &str) -> String {
     let spaced: String = name.chars().map(|c| if c == '_' || c == '-' { ' ' } else { c }).collect();
@@ -321,11 +321,11 @@ mod pretty_tests {
         assert_eq!(pretty_name("master bedroom"), "Master Bedroom");
         assert_eq!(pretty_name("guest-room"), "Guest Room");
         assert_eq!(pretty_name("  TV  room "), "TV Room", "acronyms kept, spaces tidied");
-        assert_eq!(pretty_name("Kid's Den"), "Kid's Den");
+        assert_eq!(pretty_name("Sam's Den"), "Sam's Den");
         assert_eq!(pretty_name("Lounge/Dinin"), "Lounge/Dinin");
         assert_eq!(pretty_name("kitchen/family"), "Lounge/Dininy");
         assert_eq!(pretty_name("kitchen/Family"), "Lounge/Dininy");
-        assert_eq!(pretty_name("kid's den"), "Kid's Den", "no capital after an apostrophe");
+        assert_eq!(pretty_name("sam's den"), "Sam's Den", "no capital after an apostrophe");
         assert_eq!(pretty_name(""), "");
     }
 }

@@ -150,15 +150,21 @@ izone_ip = "http://192.168.1.50"
 
 Zone names come from your controller, the same names the wall controller and the web UI show.
 There's nothing to configure: pick a zone by its name (any case; spaces and punctuation don't
-matter, and the start of a name is enough if it's unique) or by its number:
+matter; the start of the name, or of any word in it, is enough if only one zone matches) or by
+its number:
 
 ```bash
 izone zone                      # all zones, with their numbers and names
 izone zone master status        # "Master", "master" or "MASTER"
 izone zone "guest room" off     # or guestroom, Guest_Room, guest
+izone zone den temp             # the start of a word: finds "Kid's Den"
 izone zone 3 temp               # by number
 izone zone kitchen set-name "Kitchen"   # rename it on the controller (max 15 characters)
 ```
+
+If what you type matches several zones (e.g. `room` for "Work Room" and "Guest Room"), izone
+shows a menu: ↑/↓ to move, type a zone number to jump to it, Enter to choose, Esc to cancel.
+(In scripts it lists the matches and stops instead.)
 
 Names are read from the controller each time (a few milliseconds), so a rename made anywhere
 works straight away.

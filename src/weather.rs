@@ -823,7 +823,11 @@ pub(crate) fn setup_step(client: &Client) {
         }
         match crate::progress::spin(&format!("Looking up {}…", q), || search(client, &q)) {
             Ok(matches) if !matches.is_empty() => {
-                let c = &matches[pick_match(&matches)];
+                let Some(pick) = pick_match(&matches) else {
+                    eprintln!("{} Weather location: not changed.", "•".cyan());
+                    return;
+                };
+                let c = &matches[pick];
                 match save_choice(c.latitude, c.longitude, &c.name) {
                     Ok(_) => eprintln!("{} Weather location: {}", "✓".green(), c.label.bold()),
                     Err(e) => eprintln!("{} Couldn't save the weather location: {}", "✗".yellow(), e),
@@ -841,16 +845,12 @@ pub(crate) fn setup_step(client: &Client) {
 }
 
 /// Show the matches and let the person pick (the only match, or the first, without a terminal).
-fn pick_match(matches: &[Candidate]) -> usize {
-    use colored::Colorize;
+fn pick_match(matches: &[Candidate]) -> Option<usize> {
     if matches.len() == 1 || !crate::progress::interactive() {
-        return 0;
+        return Some(0);
     }
-    eprintln!("Closest matches:");
-    for (i, c) in matches.iter().enumerate() {
-        eprintln!("  {} {}", format!("{}.", i + 1).bold(), c.label);
-    }
-    crate::setup::choose(matches.len())
+    let labels: Vec<String> = matches.iter().map(|c| c.label.clone()).collect();
+    crate::setup::choose("Closest matches:", &labels)
 }
 
 /// `izone weather set-location <place | lat,lon>`: in a terminal, pick from the matches;
@@ -868,7 +868,11 @@ pub fn cli_set_location(client: &Client, input: &str) {
     if matches.is_empty() {
         fail(not_found(input));
     }
-    let c = &matches[pick_match(&matches)];
+    let Some(pick) = pick_match(&matches) else {
+        eprintln!("Cancelled. The weather location wasn't changed.");
+        std::process::exit(1);
+    };
+    let c = &matches[pick];
     match save_choice(c.latitude, c.longitude, &c.name) {
         Ok(_) => println!("{} Weather location saved: {}", "✓".green(), c.label),
         Err(e) => fail(e),

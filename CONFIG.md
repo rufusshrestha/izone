@@ -5,382 +5,119 @@
 
 ## Overview
 
-The iZone CLI supports flexible configuration through TOML config files. This allows you to customize the iZone controller IP address without modifying the source code.
-
-## Config File Locations
-
-The program searches for configuration files in the following order (first found wins):
-
-1. **`~/.config/izone/config.toml`** (Recommended - XDG standard)
-   - Standard location for user configuration on Unix-like systems
-   - Keeps config organized with other application configs
-
-2. **`./izone.toml`** (Current directory)
-   - Useful for project-specific or temporary configurations
-   - Great for testing different controller IPs
-
-3. **`~/.izone.toml`** (Home directory)
-   - Traditional Unix dot-file location
-   - Alternative if you prefer configs in home directory
-
-4. **Default fallback**: `http://192.168.1.50`
-   - Used when no config file is found
-   - Hardcoded in `src/constants.rs`
-
-## Setting Up Config File
-
-### Quick Setup (Recommended Method)
-
-Create the config directory and file:
+izone needs nothing built in about your home: no controller address, zone names, inverter or
+location. The first time you run it at a terminal, a one-time setup finds your iZone controller
+and Fronius inverter on the network and asks for your weather location, and saves them:
 
 ```bash
-# Create config directory
-mkdir -p ~/.config/izone
-
-# Create config file with your IP
-cat > ~/.config/izone/config.toml << 'EOF'
-# iZone Controller Configuration
-izone_ip = "http://192.168.1.50"
-EOF
+izone setup       # run the setup again any time
+izone discover    # just look: which controller and inverter answer on this network
 ```
 
-### Alternative Locations
+Zone names come from the controller itself (see the README's *Zone Names*), so there's nothing
+to configure for them.
 
-**Current Directory (for testing):**
-```bash
-# Copy example file
-cp izone.toml.example izone.toml
+Everything below is optional: use it to set values by hand, or to fix them so the setup and the
+web UI leave them alone.
 
-# Edit with your IP
-nano izone.toml
-```
+## Where settings come from
 
-**Home Directory:**
-```bash
-echo 'izone_ip = "http://192.168.1.100"' > ~/.izone.toml
-```
+For each setting, the first of these that's set wins:
 
-## Config File Format
+1. **An environment variable** (handy for Docker): `IZONE_IP`, `IZONE_SOLAR_IP`,
+   `IZONE_WEATHER_LOCATION`, `IZONE_METRICS_URL`.
+2. **The config file in use**, the first one found of:
+   1. `~/.config/izone/config.toml` (recommended; the setup saves here)
+   2. `./izone.toml` (current directory)
+   3. `~/.izone.toml` (home directory)
+3. **What the setup or the web UI saved** (inverter and weather location are kept in their own
+   files next to the config file).
 
-The config file uses TOML format (simple key-value syntax):
+There are no built-in defaults. If the controller address isn't set and can't be found on the
+network, commands that need it say so and tell you where to set it.
+
+## Config file format
+
+TOML, one `key = "value"` per line. All keys are optional:
 
 ```toml
-# iZone controller IP address
-# Must include http:// or https://
-izone_ip = "http://192.168.1.50"
-```
-
-### Valid Examples
-
-```toml
-# Standard IP address
+# iZone controller address. Found automatically on first run; set it to fix it.
 izone_ip = "http://192.168.1.50"
 
-# Different subnet
-izone_ip = "http://10.0.0.50"
+# Fronius inverter address (also locks it in the web UI). Found automatically if left out.
+solar_ip = "192.168.1.60"
 
-# HTTPS (if supported by your controller)
-izone_ip = "https://192.168.1.50"
+# Weather location: a suburb or town, a postcode, "<latitude>,<longitude>", or "off".
+# Set by the setup (or in the web UI) if left out.
+weather_location = "Springfield, NSW"
 
-# Hostname (if DNS configured)
-izone_ip = "http://izone.local"
+# Metrics database for `izone web` (Docker Compose sets this). The CLI never uses it.
+metrics_url = "postgres://izone:PASSWORD@localhost:5432/izone"
 ```
 
-`http://` is added automatically if omitted (`izone_ip = "192.168.1.50"` works),
-and a trailing `/` is ignored.
+`izone_ip` accepts `http://` or `https://` addresses and host names (`http://izone.local`);
+`http://` is added if left out, and a trailing `/` is ignored.
 
-### Invalid Examples
-
-If a config file exists but is invalid, `izone` exits with an error naming the file
-rather than falling back to the default IP.
+If a config file exists but is invalid, izone stops with an error naming the file, rather than
+guessing (a guess could reach the wrong device):
 
 ```toml
-# ❌ Incorrect key name
-controller_ip = "http://192.168.1.50"
-
-# ❌ Wrong format
-izone_ip: "http://192.168.1.50"
+controller_ip = "http://192.168.1.50"   # ❌ unknown key: it's izone_ip
+izone_ip: "http://192.168.1.50"         # ❌ TOML uses =, not :
 ```
 
-## Finding Your Controller IP
+When the setup finds the controller, it writes `izone_ip` into the config file in use, keeping
+any other settings in it (or creates `~/.config/izone/config.toml`).
 
-### Method 1: Router Admin Panel
-1. Log into your router's admin interface
-2. Look for connected devices or DHCP client list
-3. Find device named "iZone" or similar
-4. Note the IP address
+## Finding your controller's address
 
-### Method 2: Network Scan
+Usually you don't need to: `izone setup` / `izone discover` find it with a network broadcast
+that iZone bridges answer. If that doesn't work (for example the controller is on another
+network or VLAN, where broadcasts don't reach):
+
+- Look in your router's list of connected devices for the iZone bridge.
+- Or check the official iZone app.
+
+Then set it with `izone_ip` (or `IZONE_IP`), or type it when the setup asks. A DHCP reservation
+in your router keeps the address from changing.
+
+## Environment variables
+
 ```bash
-# Using nmap (if installed)
-nmap -sn 192.168.1.0/24 | grep -B 2 "iZone"
-
-# Or try common ports
-nmap -p 80 192.168.1.0/24 --open
+IZONE_IP=http://192.168.1.50 izone status        # use this controller for one command
+export IZONE_WEATHER_LOCATION="Sydney"       # fix the weather location
 ```
 
-### Method 3: iZone App
-1. Open the official iZone mobile app
-2. Go to settings or about section
-3. Controller IP should be displayed
+In Docker, `just up` puts `IZONE_IP` (and the database passwords) in `.env`, which Docker
+Compose reads.
 
-### Method 4: Test Common Addresses
-```bash
-# Test default
-curl -s http://192.168.1.50/iZoneRequestV2
+## Several controllers
 
-# Test common alternatives
-for ip in 130 131 132 140 150; do
-    echo -n "Testing 192.168.1.$ip ... "
-    curl -s --connect-timeout 2 http://192.168.1.$ip/iZoneRequestV2 && echo "Found!" || echo "Not found"
-done
-```
-
-## Verifying Configuration
-
-### Check Which Config is Loaded
-
-Since the program loads the first config file it finds, you can test by:
-
-1. Create a test config with a unique IP:
-```bash
-echo 'izone_ip = "http://192.168.1.200"' > ~/.config/izone/config.toml
-```
-
-2. Run with verbose mode:
-```bash
-izone -v status 2>&1 | grep -i "192.168.1.200"
-```
-
-3. Check the error message - it will show which IP it's trying to connect to
-
-### Priority Testing
-
-Create different config files to test priority:
+Use a config file per folder (`./izone.toml` wins over `~/.izone.toml`), or `IZONE_IP`:
 
 ```bash
-# Create configs with different IPs
-echo 'izone_ip = "http://192.168.1.100"' > ~/.config/izone/config.toml
-echo 'izone_ip = "http://192.168.1.101"' > ./izone.toml
-echo 'izone_ip = "http://192.168.1.102"' > ~/.izone.toml
-
-# Run command - should use .100 (highest priority)
-izone status
-
-# Remove highest priority
-rm ~/.config/izone/config.toml
-
-# Run again - should use .101 (next priority)
-izone status
+cd ~/izone-upstairs && izone status              # ./izone.toml: izone_ip = "http://192.168.1.50"
+IZONE_IP=http://192.168.1.51 izone status         # the other one, for one command
 ```
 
 ## Troubleshooting
 
-### Config File Not Loading
+**The wrong controller is used.** A higher-priority setting wins: check `IZONE_IP` first
+(`echo $IZONE_IP`), then the config files in the order above.
 
-**Problem**: Changes to config file don't take effect
+**"No iZone controller was found on your network."** Discovery uses a broadcast, which doesn't
+cross routers or VLANs. Set `izone_ip` by hand.
 
-**Solutions**:
-
-1. **Check file location**:
-   ```bash
-   ls -la ~/.config/izone/config.toml
-   ```
-
-2. **Verify file syntax**:
-   ```bash
-   cat ~/.config/izone/config.toml
-   # Should show: izone_ip = "http://..."
-   ```
-
-3. **Check file permissions**:
-   ```bash
-   chmod 644 ~/.config/izone/config.toml
-   ```
-
-4. **Validate TOML syntax**:
-   ```bash
-   # Install toml-cli if available
-   toml validate ~/.config/izone/config.toml
-   ```
-
-### Wrong IP Being Used
-
-**Problem**: Program uses unexpected IP address
-
-**Cause**: Higher priority config file exists
-
-**Solution**:
-```bash
-# Check all possible config locations
-echo "Checking config files..."
-[ -f ~/.config/izone/config.toml ] && echo "Found: ~/.config/izone/config.toml" && cat ~/.config/izone/config.toml
-[ -f ./izone.toml ] && echo "Found: ./izone.toml" && cat ./izone.toml
-[ -f ~/.izone.toml ] && echo "Found: ~/.izone.toml" && cat ~/.izone.toml
-```
-
-Remove or rename conflicting config files:
-```bash
-# Rename unwanted configs
-mv ~/.config/izone/config.toml ~/.config/izone/config.toml.bak
-```
-
-### Connection Refused
-
-**Problem**: "Connection refused" error even with correct IP
-
-**Possible Causes**:
-1. iZone controller is offline
-2. Wrong IP address
-3. Network connectivity issues
-4. Firewall blocking connection
-
-**Solutions**:
-```bash
-# Test connectivity
-ping 192.168.1.50
-
-# Test HTTP connection
-curl -v http://192.168.1.50/iZoneRequestV2
-
-# Check if controller is responding on port 80
-telnet 192.168.1.50 80
-```
-
-## Advanced Configuration
-
-### Multiple Controllers
-
-If you have multiple iZone controllers, use directory-specific configs:
+**Connection errors with the right address.** Check the controller is on and reachable:
 
 ```bash
-# Controller 1 (upstairs)
-mkdir ~/izone-upstairs
-cd ~/izone-upstairs
-echo 'izone_ip = "http://192.168.1.50"' > izone.toml
-
-# Controller 2 (downstairs)
-mkdir ~/izone-downstairs
-cd ~/izone-downstairs
-echo 'izone_ip = "http://192.168.1.131"' > izone.toml
-
-# Use each
-cd ~/izone-upstairs && izone status
-cd ~/izone-downstairs && izone status
-```
-
-### Wrapper Scripts
-
-Create wrapper scripts for different controllers:
-
-```bash
-# ~/bin/izone-upstairs
-#!/bin/bash
-cd ~/izone-upstairs
-izone "$@"
-
-# ~/bin/izone-downstairs
-#!/bin/bash
-cd ~/izone-downstairs
-izone "$@"
-
-# Make executable
-chmod +x ~/bin/izone-upstairs ~/bin/izone-downstairs
-
-# Use
-izone-upstairs status
-izone-downstairs zone kitchen temp
-```
-
-### Dynamic IP Resolution
-
-If your controller IP changes frequently, create a script:
-
-```bash
-#!/bin/bash
-# update-izone-ip.sh
-
-# Find iZone controller on network
-IZONE_IP=$(nmap -sn 192.168.1.0/24 | grep -B 2 "iZone" | grep "Nmap scan" | awk '{print $5}')
-
-if [ -n "$IZONE_IP" ]; then
-    echo "izone_ip = \"http://$IZONE_IP\"" > ~/.config/izone/config.toml
-    echo "Updated config to: $IZONE_IP"
-else
-    echo "iZone controller not found on network"
-    exit 1
-fi
-```
-
-## Environment Variables (Future Enhancement)
-
-*Note: Currently not implemented, but could be added*
-
-Future versions might support:
-```bash
-# Override config with environment variable
-export IZONE_IP="http://192.168.1.140"
-izone status
-
-# Command-line override
-izone --ip http://192.168.1.140 status
-```
-
-## Best Practices
-
-1. **Use XDG config location** (`~/.config/izone/config.toml`)
-   - Standard, organized, widely adopted
-
-2. **Keep config simple**
-   - Just the IP address is needed
-   - Don't add unnecessary settings
-
-3. **Document your IP**
-   - Add comment in config file noting where IP came from
-   ```toml
-   # Controller IP from router DHCP reservation
-   # MAC: 00:11:22:33:44:55
-   izone_ip = "http://192.168.1.50"
-   ```
-
-4. **Use DHCP reservations**
-   - Configure router to always assign same IP to controller
-   - Prevents IP changes and config updates
-
-5. **Back up your config**
-   ```bash
-   cp ~/.config/izone/config.toml ~/.config/izone/config.toml.backup
-   ```
-
-## Example Configurations
-
-### Home Network
-```toml
-# ~/.config/izone/config.toml
-# Home iZone controller - living room system
-izone_ip = "http://192.168.1.50"
-```
-
-### Office Network
-```toml
-# ~/.config/izone/config.toml
-# Office iZone controller - VLAN 10
-izone_ip = "http://10.10.10.50"
-```
-
-### Development/Testing
-```toml
-# ./izone.toml
-# Test controller on bench
-izone_ip = "http://192.168.100.10"
+curl -s -X POST -d '{"iZoneV2Request":{"Type":1,"No":0,"No1":0}}' http://<controller address>/iZoneRequestV2
 ```
 
 ## Summary
 
-- **Default**: `http://192.168.1.50` (if no config file)
-- **Recommended**: `~/.config/izone/config.toml`
-- **Format**: `izone_ip = "http://YOUR_IP_HERE"`
-- **Priority**: XDG config → current dir → home dir → default
-- **Validation**: Test with `izone status` or `izone -v status`
-
-For more help, see the main README.md or run `izone --help`.
+- **Nothing to configure** to get started: the first run finds the controller and inverter and
+  asks for your location; `izone setup` repeats it.
+- **To fix a value:** environment variable, or a key in `~/.config/izone/config.toml`.
+- **Keys:** `izone_ip`, `solar_ip`, `weather_location`, `metrics_url`.
+- **Priority:** environment variable → config file (XDG → current dir → home) → saved by setup.
