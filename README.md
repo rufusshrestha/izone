@@ -93,7 +93,7 @@ Fronius inverter on the network and asks for your weather location, then runs yo
 ✓ Found iZone controller at http://192.168.1.50 (saved to ~/.config/izone/config.toml)
 ✓ Found Fronius inverter at 192.168.1.60 (producing 9.0 kW; saved)
 Weather location, suburb or town (Enter to skip): Springfield
-✓ Weather location: Springfield, Ipswich, New South Wales, Australia
+✓ Weather location: Springfield, Ipswich, Queensland, Australia
 ```
 
 Each search takes a couple of seconds at most; if nothing answers, it asks for the address, and
@@ -139,7 +139,7 @@ izone_ip = "http://192.168.1.50"
 
 # Optional: weather location. A suburb or town, "<latitude>,<longitude>", or "off".
 # Leave it out to pick the location on first run instead (see Weather).
-# weather_location = "Springfield, NSW"
+# weather_location = "Sydney, NSW"
 
 # Optional: Fronius inverter address. Leave it out to have it found automatically
 # or set it in the web UI.
@@ -156,13 +156,13 @@ its number:
 ```bash
 izone zone                      # all zones, with their numbers and names
 izone zone master status        # "Master", "master" or "MASTER"
-izone zone "guest room" off     # or guestroom, Guest_Room, guest
+izone zone "spare room" off     # or spareroom, Spare_Room, spare
 izone zone den temp             # the start of a word: finds "Kid's Den"
 izone zone 3 temp               # by number
 izone zone kitchen set-name "Kitchen"   # rename it on the controller (max 15 characters)
 ```
 
-If what you type matches several zones (e.g. `room` for "Work Room" and "Guest Room"), izone
+If what you type matches several zones (e.g. `room` for "Games Room" and "Spare Room"), izone
 shows a menu: ↑/↓ to move, type a zone number to jump to it, Enter to choose, Esc to cancel.
 (In scripts it lists the matches and stops instead.)
 

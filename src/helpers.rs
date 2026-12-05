@@ -140,7 +140,7 @@ static NETWORK_ERROR: AtomicBool = AtomicBool::new(false);
 /// A zone name tidied for display (the controller's stored name isn't changed): `_` and `-`
 /// become spaces, and each word, and each part after a `/`, starts with a capital. The rest is
 /// left as it is, so "TV room" stays "TV Room" and "Sam's Den" keeps its apostrophe.
-/// "master_bed" -> "Master Bed", "guest-room" -> "Guest Room", "kitchen/family" -> "Lounge/Dininy".
+/// "master_bed" -> "Master Bed", "spare-room" -> "Spare Room", "lounge/dining" -> "Lounge/Dining".
 pub fn pretty_name(name: &str) -> String {
     let spaced: String = name.chars().map(|c| if c == '_' || c == '-' { ' ' } else { c }).collect();
     spaced
@@ -319,12 +319,12 @@ mod pretty_tests {
         assert_eq!(pretty_name("guest"), "Guest");
         assert_eq!(pretty_name("master_bed"), "Master Bed");
         assert_eq!(pretty_name("master bedroom"), "Master Bedroom");
-        assert_eq!(pretty_name("guest-room"), "Guest Room");
+        assert_eq!(pretty_name("spare-room"), "Spare Room");
         assert_eq!(pretty_name("  TV  room "), "TV Room", "acronyms kept, spaces tidied");
         assert_eq!(pretty_name("Sam's Den"), "Sam's Den");
-        assert_eq!(pretty_name("Lounge/Dinin"), "Lounge/Dinin");
-        assert_eq!(pretty_name("kitchen/family"), "Lounge/Dininy");
-        assert_eq!(pretty_name("kitchen/Family"), "Lounge/Dininy");
+        assert_eq!(pretty_name("Lounge/Dinin"), "Lounge/Dinin", "a name cut short by the controller stays as it is");
+        assert_eq!(pretty_name("lounge/dining"), "Lounge/Dining");
+        assert_eq!(pretty_name("lounge/Dining"), "Lounge/Dining");
         assert_eq!(pretty_name("sam's den"), "Sam's Den", "no capital after an apostrophe");
         assert_eq!(pretty_name(""), "");
     }

@@ -14,7 +14,7 @@ services:
     restart: unless-stopped
     environment:
       IZONE_IP: ${IZONE_IP:?run "just up" (it finds your controller), or set IZONE_IP in .env}   # your iZone controller
-      IZONE_WEATHER_LOCATION: ${IZONE_WEATHER_LOCATION:-}   # optional, e.g. "Springfield, NSW"; else pick it in Settings
+      IZONE_WEATHER_LOCATION: ${IZONE_WEATHER_LOCATION:-}   # optional, e.g. "Sydney, NSW"; else pick it in Settings
       IZONE_SOLAR_IP: ${IZONE_SOLAR_IP:-}   # optional Fronius inverter address; else found automatically or set in Settings
       IZONE_METRICS_URL: postgres://izone:${POSTGRES_PASSWORD:?run "just up" (it creates them), or set POSTGRES_PASSWORD in .env}@timescaledb:5432/izone
       TZ: ${TZ:-}   # optional, e.g. Australia/Sydney: ranks weather place matches from your country first

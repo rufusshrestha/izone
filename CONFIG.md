@@ -49,7 +49,7 @@ solar_ip = "192.168.1.60"
 
 # Weather location: a suburb or town, a postcode, "<latitude>,<longitude>", or "off".
 # Set by the setup (or in the web UI) if left out.
-weather_location = "Springfield, NSW"
+weather_location = "Sydney, NSW"
 
 # Metrics database for `izone web` (Docker Compose sets this). The CLI never uses it.
 metrics_url = "postgres://izone:PASSWORD@localhost:5432/izone"

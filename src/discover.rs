@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn replies() {
         let f = parse("ASPort_12107,Mac_000000001,IP_192.168.1.50,iZoneV2,iLight,iDrate,iPower").unwrap();
-        assert_eq!(f.ip, Ipv4Addr::new(192, 168, 1, 130));
+        assert_eq!(f.ip, Ipv4Addr::new(192, 168, 1, 50));
         assert!(f.v2);
         assert_eq!(f.url(), "http://192.168.1.50");
         assert!(!parse("ASPort_12107,Mac_1,IP_10.0.0.5,iZone").unwrap().v2);

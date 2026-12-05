@@ -68,8 +68,8 @@ fn squash(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-/// The words of a name, squashed: "Kid's Den" -> ["kids", "den"]; "Lounge/Dinin" ->
-/// ["kitchen", "famil"]. Words are split at spaces, `_`, `-` and `/`.
+/// The words of a name, squashed: "Kid's Den" -> ["kids", "den"]; "Lounge/Dining" ->
+/// ["lounge", "dining"]. Words are split at spaces, `_`, `-` and `/`.
 fn words(s: &str) -> Vec<String> {
     s.split(|c: char| c.is_whitespace() || matches!(c, '_' | '-' | '/')).map(squash).filter(|w| !w.is_empty()).collect()
 }
@@ -983,8 +983,8 @@ mod zone_name_tests {
     #[test]
     fn name_words() {
         assert_eq!(words("Kid's Den"), vec!["kids", "den"]);
-        assert_eq!(words("Lounge/Dinin"), vec!["kitchen", "famil"]);
-        assert_eq!(words("Guest_Room"), vec!["guest", "room"]);
+        assert_eq!(words("Lounge/Dining"), vec!["lounge", "dining"]);
+        assert_eq!(words("Spare_Room"), vec!["spare", "room"]);
         assert_eq!(words("  Work - Room "), vec!["work", "room"]);
     }
 

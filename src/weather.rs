@@ -315,9 +315,9 @@ fn geocode_results(client: &Client, name: &str, count: u8, country_code: Option<
 /// A place matching what the user typed.
 #[derive(Serialize, Clone, Debug)]
 pub struct Candidate {
-    /// Short name saved with the location: "Springfield, New South Wales".
+    /// Short name saved with the location: "Springfield, Queensland".
     pub name: String,
-    /// Full description to choose from: "Springfield, Ipswich, New South Wales, Australia".
+    /// Full description to choose from: "Springfield, Ipswich, Queensland, Australia".
     pub label: String,
     pub latitude: f64,
     pub longitude: f64,
@@ -371,10 +371,10 @@ pub fn search(client: &Client, query: &str) -> Result<Vec<Candidate>, String> {
         return postcode_search(client, q);
     }
     let results = if q.contains(',') {
-        // "Springfield, NSW": the geocoder handles the qualifier itself.
+        // "Springfield, QLD": the geocoder handles the qualifier itself.
         geocode_results(client, q, 10, None)?
     } else {
-        // A bare name: this country's places too, so "Springfield" offers NSW, not only Kenya.
+        // A bare name: this country's places too, so "Springfield" offers local ones, not only abroad.
         let tz = system_timezone();
         let country = timezone_lookup(client).ok().flatten().and_then(|(_, cc)| cc);
         let mut all = match &country {
@@ -901,7 +901,7 @@ mod tests {
         assert!(matches!(parse_setting(""), Setting::Unset));
         assert!(matches!(parse_setting(" Auto "), Setting::Unset));
         assert!(matches!(parse_setting("off"), Setting::Off));
-        assert!(matches!(parse_setting("-33.87,151.21"), Setting::Coordinates(a, b) if a == -33.81 && b == 151.0));
+        assert!(matches!(parse_setting("-33.87, 151.21"), Setting::Coordinates(a, b) if a == -33.87 && b == 151.21));
         assert!(matches!(parse_setting("Sydney"), Setting::Place(p) if p == "Sydney"));
         assert!(matches!(parse_setting("Sydney, NSW"), Setting::Place(_)));
         assert!(matches!(parse_setting("95,10"), Setting::Place(_)), "out-of-range latitude is not coordinates");
@@ -915,24 +915,24 @@ mod tests {
         assert_eq!(timezone_city("America/Argentina/Buenos_Aires").as_deref(), Some("Buenos Aires"));
         assert_eq!(timezone_city("Etc/UTC"), None);
         assert_eq!(timezone_city("UTC"), None);
-        assert_eq!(round2(-33.817812), -33.82);
-        assert_eq!(round2(151.003481), 151.0);
+        assert_eq!(round2(-33.868812), -33.87);
+        assert_eq!(round2(151.209312), 151.21);
     }
 
     #[test]
     fn ranks_local_places_first() {
         let rows = |v: Value| v.as_array().unwrap().clone();
         let r = rows(serde_json::json!([
-            {"id": 1, "name": "Springfield", "timezone": "Africa/Nairobi", "country_code": "KE", "population": 5000},
-            {"id": 2, "name": "Springfield", "timezone": "Australia/Brisbane", "country_code": "AU", "population": 896},
+            {"id": 1, "name": "Springfield", "timezone": "America/Chicago", "country_code": "US", "population": 114000},
+            {"id": 2, "name": "Springfield", "timezone": "Australia/Brisbane", "country_code": "AU", "population": 6705},
             {"id": 3, "name": "Springfield", "timezone": "Australia/Sydney", "country_code": "AU"},
-            {"id": 4, "name": "Springfield", "timezone": "Australia/Sydney", "country_code": "AU", "population": 39284},
-            {"id": 5, "name": "Springfield Park", "timezone": "Australia/Sydney", "country_code": "AU", "population": 99999},
-            {"id": 4, "name": "Springfield", "timezone": "Australia/Sydney", "country_code": "AU", "population": 39284}
+            {"id": 4, "name": "Springfield", "timezone": "Australia/Sydney", "country_code": "AU", "population": 1200},
+            {"id": 5, "name": "Springfield Park", "timezone": "Australia/Sydney", "country_code": "AU", "population": 999999},
+            {"id": 4, "name": "Springfield", "timezone": "Australia/Sydney", "country_code": "AU", "population": 1200}
         ]));
         let ids = |v: Vec<Value>| v.iter().map(|r| r["id"].as_u64().unwrap()).collect::<Vec<_>>();
         assert_eq!(ids(rank(r.clone(), "springfield", Some("Australia/Sydney"), Some("AU"))), vec![4, 3, 2, 1, 5], "duplicates dropped");
-        assert_eq!(ids(rank(r, "springfield", None, None)), vec![4, 1, 2, 3, 5], "no time zone: biggest exact match");
+        assert_eq!(ids(rank(r, "springfield", None, None)), vec![1, 2, 4, 3, 5], "no time zone: biggest exact match");
         let ties = rows(serde_json::json!([{"id": 7, "name": "A"}, {"id": 8, "name": "A"}]));
         assert_eq!(ids(rank(ties, "A", None, None)), vec![7, 8], "ties keep geocoder order");
     }
@@ -958,24 +958,24 @@ mod tests {
     #[test]
     fn postcodes() {
         assert!(is_postcode("2000") && is_postcode("90210") && is_postcode("10115"));
-        assert!(!is_postcode("21") && !is_postcode("Springfield") && !is_postcode("2167a") && !is_postcode("1234567"));
-        let r = serde_json::json!({"lat": "-33.9715864", "lon": "150.8934530",
+        assert!(!is_postcode("21") && !is_postcode("Springfield") && !is_postcode("2000a") && !is_postcode("1234567"));
+        let r = serde_json::json!({"lat": "-33.8688", "lon": "151.2093",
             "address": {"postcode": "2000", "suburb": "Sydney", "city": "Sydney", "state": "New South Wales", "country": "Australia"}});
         let c = postcode_candidate(&r, "2000").unwrap();
         assert_eq!(c.name, "Sydney, New South Wales");
         assert_eq!(c.label, "Sydney 2000, New South Wales, Australia");
-        assert!((c.latitude + 33.97).abs() < 0.01);
+        assert!((c.latitude + 33.87).abs() < 0.01);
         assert!(postcode_candidate(&serde_json::json!({"lat": "x", "lon": "1", "address": {"suburb": "A"}}), "1").is_none());
     }
 
     #[test]
     fn candidate_labels() {
-        let c = to_candidate(&serde_json::json!({"name": "Springfield", "admin2": "Ipswich", "admin1": "New South Wales",
-            "country": "Australia", "latitude": -33.73, "longitude": 151.0})).unwrap();
-        assert_eq!(c.name, "Springfield, New South Wales");
-        assert_eq!(c.label, "Springfield, Ipswich, New South Wales, Australia");
+        let c = to_candidate(&serde_json::json!({"name": "Springfield", "admin2": "Ipswich", "admin1": "Queensland",
+            "country": "Australia", "latitude": -27.65, "longitude": 152.92})).unwrap();
+        assert_eq!(c.name, "Springfield, Queensland");
+        assert_eq!(c.label, "Springfield, Ipswich, Queensland, Australia");
         let c = to_candidate(&serde_json::json!({"name": "Sydney", "admin2": "Sydney", "admin1": "New South Wales",
-            "latitude": -33.8, "longitude": 151.0})).unwrap();
+            "latitude": -33.87, "longitude": 151.21})).unwrap();
         assert_eq!(c.label, "Sydney, New South Wales", "repeated parts are skipped");
     }
 

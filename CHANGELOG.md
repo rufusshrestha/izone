@@ -9,7 +9,7 @@ All notable changes to the iZone CLI project.
 
 ### Changed
 - Zone names also match the start of any word in the name, so `izone zone den` finds a zone
-  called "Kid's Den" and `famil` finds "Lounge/Dinin". Order: exact name, start of the name,
+  called "Kid's Den" and `din` finds "Lounge/Dining". Order: exact name, start of the name,
   start of a word; several zones matching at the same step is never guessed.
 - An unknown zone name is reported as typed (it was shown lowercased).
 - When a name matches several zones, or setup finds several places or inverters, a menu lets you
@@ -29,9 +29,9 @@ All notable changes to the iZone CLI project.
   shows every zone the controller has. An unknown name lists the controller's zones.
 - Zone names are tidied for display in the CLI and web UI (the stored name isn't changed):
   `_` and `-` become spaces and each word, and each part after a `/`, starts with a capital,
-  e.g. `master_bed` -> Master Bed, `guest-room` -> Guest Room, `kitchen/family` ->
-  Lounge/Dininy. The rest is kept as stored ("TV Room", "Sam's Den").
-- `izone zone <zone> temp` reads "Temperature in Guest Room: 24.3°C" (was "Guest Room Room
+  e.g. `master_bed` -> Master Bed, `spare-room` -> Spare Room, `lounge/dining` ->
+  Lounge/Dining. The rest is kept as stored ("TV Room", "Sam's Den").
+- `izone zone <zone> temp` reads "Temperature in Spare Room: 24.3°C" (was "Spare Room Room
   Temperature").
 
 ### Removed
@@ -97,8 +97,8 @@ All notable changes to the iZone CLI project.
     answers; Settings has "Find on network". `izone solar` searches on its first run too.
   - The first `just up` finds the controller and creates all passwords without asking anything,
     and shows the Grafana login once at the end.
-- No built-in addresses: the default controller address (192.168.1.50) and the solar
-  inverter suggestion (192.168.1.60) are gone. Both are found on the network; if the
+- No built-in addresses: the default controller address and the solar inverter
+  suggestion are gone. Both are found on the network; if the
   controller can't be found, commands that need it say where to set it, and the web UI starts
   anyway and shows that message. A config file with other settings but no `izone_ip` gets the
   found address added at the top, keeping its other settings.
@@ -129,7 +129,7 @@ All notable changes to the iZone CLI project.
   the server on each Settings request. The first time, Settings asks you to choose one.
 - The weather location, the solar inverter address and the password itself are now set in
   Settings. The Climate cards point there when weather or solar isn't set up yet (solar
-  still suggests 192.168.1.60).
+  still suggests the `solar` tool's default address).
 - The Settings tab still shows the weather, solar and password sections when the controller
   can't be reached.
 - After any change (a button, a setting), the page re-reads the current tab about a second
@@ -162,10 +162,10 @@ All notable changes to the iZone CLI project.
   v1, read directly from the inverter): production, home use, grid import/export, battery,
   energy today, self-consumption and autonomy.
 - When no inverter is set, the card shows "Solar not configured" with an address box,
-  suggesting the `solar` tool's default (192.168.1.60). The address is tested before it's
+  suggesting the `solar` tool's default address. The address is tested before it's
   saved. `solar_ip` in the config file or `IZONE_SOLAR_IP` sets (and locks) it.
 - CLI: `izone solar` (`pv`) with `--watch`, `set-address` and `clear-address`. The first
-  run in a terminal asks for the address, with 192.168.1.60 as the default answer.
+  run in a terminal asks for the address, with that default address as the answer.
 
 ## [1.3.0] - 2026-12-05
 
@@ -397,7 +397,7 @@ Air quality monitoring and control:
 - Config file priority: XDG config → current dir → home dir → default
 - Multiple config location support for flexibility
 - Automatic config file discovery
-- Default fallback to `http://192.168.1.50`
+- A default fallback controller address
 
 #### Dependencies
 - Added `toml = "0.8"` for configuration file parsing

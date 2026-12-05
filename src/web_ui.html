@@ -505,7 +505,7 @@ const modeOf = v => SYS_MODES.find(m => m.v === v);
 /* Zones are shown alphabetically (case-insensitive, natural number order), left to right. */
 /* Zone names tidied for display (the stored name isn't changed): "_" and "-" become spaces, and
    each word, and each part after a "/", starts with a capital: "master_bed" -> "Master Bed",
-   "kitchen/family" -> "Lounge/Dininy". The rest is kept ("TV Room", "Sam's Den"). */
+   "lounge/dining" -> "Lounge/Dining". The rest is kept ("TV Room", "Sam's Den"). */
 const prettyName = n => String(n ?? "").split(/[\s_-]+/).filter(Boolean)
   .map(w => w.replace(/(^|\/)(.)/gu, (_, sep, ch) => sep + ch.toUpperCase())).join(" ");
 const byName = (a, b) => String(a.Name ?? a.name).localeCompare(String(b.Name ?? b.name), undefined, { sensitivity: "base", numeric: true });
