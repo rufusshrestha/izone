@@ -5,6 +5,15 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [Unreleased]
+
+### Fixed
+- `just up` could create new database passwords for an existing metrics database (its folder is
+  readable only by the database, so it looked empty), locking izone and Grafana out. `.env` is
+  now the source of truth: `just up` and `just fresh` set the database passwords from it on every
+  start (inside the container; the passwords never appear on a command line), and create
+  Grafana's read-only user if it's missing.
+
 ## [1.8.0] - 2026-12-05
 
 ### Added

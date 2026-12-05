@@ -19,6 +19,7 @@ default:
 # Set up anything missing, then build and start the web UI in Docker
 up: _ensure-env
     docker compose up -d --build
+    @just _sync-db-passwords
     @just _wait
     @just _first-login
 
@@ -34,6 +35,7 @@ fresh: _ensure-env
     # -v removes the project's named volume (izone_izone-data), whatever the project is called.
     docker compose down -v
     docker compose up -d --build
+    just _sync-db-passwords
     just _wait
     just _first-login
 
@@ -287,12 +289,9 @@ _ensure-env:
       fi
     fi
     # Database and Grafana passwords: created once, kept in .env (gitignored, readable only by you).
+    # .env is the source of truth: each start sets them in the database (_sync-db-passwords), so an
+    # existing database (whose files only the database can read) follows .env too.
     dir=$(grep -s '^IZONE_DATA_DIR=' .env | cut -d= -f2- || true); dir="${dir:-./data}"
-    if ! grep -qs '^POSTGRES_PASSWORD=' .env && [[ -n "$(ls -A "$dir/postgres" 2>/dev/null)" ]]; then
-      echo "The metrics database in $dir/postgres exists, but POSTGRES_PASSWORD is missing from .env." >&2
-      echo "Put the original password back in .env, or start over with: just delete-metrics" >&2
-      exit 1
-    fi
     for k in POSTGRES_PASSWORD GRAFANA_DB_PASSWORD GRAFANA_ADMIN_PASSWORD; do
       if ! grep -qs "^$k=" .env; then
         printf '%s=%s\n' "$k" "$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')" >> .env
@@ -355,6 +354,32 @@ _url:
     echo "Web UI: http://localhost:${port:-8080}"
     gport=$(grep -s '^GRAFANA_PORT=' .env | cut -d= -f2- || true)
     echo "Grafana: http://localhost:${gport:-3000}"
+
+# Make the database's passwords match .env (Postgres only applies them when it first creates the
+# database). Runs inside the container, where local connections need no password; the values
+# come from the container's environment, so they never appear on a command line.
+_sync-db-passwords:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    for _ in $(seq 1 60); do
+      docker compose exec -T timescaledb pg_isready -q -U izone -d izone 2>/dev/null && break
+      sleep 1
+    done
+    docker compose exec -T timescaledb sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+        -v pw="$POSTGRES_PASSWORD" -v gpw="$GRAFANA_DB_PASSWORD" -v db="$POSTGRES_DB" -v owner="$POSTGRES_USER"' <<'SQL' \
+      || { echo "Couldn't update the database passwords. Recent database logs:" >&2; docker compose logs --tail 20 timescaledb >&2; exit 1; }
+    ALTER ROLE :"owner" PASSWORD :'pw';
+    SELECT NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'grafana_reader') AS missing \gset
+    \if :missing
+      CREATE ROLE grafana_reader LOGIN;
+      GRANT CONNECT ON DATABASE :"db" TO grafana_reader;
+      GRANT USAGE ON SCHEMA public TO grafana_reader;
+      GRANT SELECT ON ALL TABLES IN SCHEMA public TO grafana_reader;
+      ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public GRANT SELECT ON TABLES TO grafana_reader;
+    \endif
+    ALTER ROLE grafana_reader PASSWORD :'gpw';
+    SQL
+    echo "✓ database passwords match .env"
 
 _wait:
     #!/usr/bin/env bash
