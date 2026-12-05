@@ -495,10 +495,10 @@ pub fn set_schedule_zones(client: &Client, schedule_index: u8, zone_settings: Ve
     let mut changes: Vec<(String, u8, u8, u32)> = Vec::new(); // (name, zone index, mode, setpoint)
     let mut errors: Vec<String> = Vec::new();
     for (zone_name, mode_val, setpoint_raw) in zone_settings {
-        let zone_index = match crate::constants::ZONES.get(zone_name.as_str()) {
-            Some(&index) => index,
-            None => {
-                errors.push(format!("Unknown zone '{}'. Available zones (index=name): {}", zone_name, crate::helpers::available_zones()));
+        let zone_index = match crate::commands::zones::find_zone(client, &zone_name) {
+            Ok((index, _)) => index,
+            Err(e) => {
+                errors.push(e);
                 continue;
             }
         };

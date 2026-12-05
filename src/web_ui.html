@@ -503,6 +503,11 @@ const SLEEP = [[0, "Off"], [30, "30 min"], [60, "1 hour"], [120, "2 hours"], [24
 const DAYS = [["M", "Mon", "M"], ["Tu", "Tue", "T"], ["W", "Wed", "W"], ["Th", "Thu", "T"], ["F", "Fri", "F"], ["Sa", "Sat", "S"], ["Su", "Sun", "S"]];
 const modeOf = v => SYS_MODES.find(m => m.v === v);
 /* Zones are shown alphabetically (case-insensitive, natural number order), left to right. */
+/* Zone names tidied for display (the stored name isn't changed): "_" and "-" become spaces, and
+   each word, and each part after a "/", starts with a capital: "master_bed" -> "Master Bed",
+   "kitchen/family" -> "Lounge/Dininy". The rest is kept ("TV Room", "Kid's Den"). */
+const prettyName = n => String(n ?? "").split(/[\s_-]+/).filter(Boolean)
+  .map(w => w.replace(/(^|\/)(.)/gu, (_, sep, ch) => sep + ch.toUpperCase())).join(" ");
 const byName = (a, b) => String(a.Name ?? a.name).localeCompare(String(b.Name ?? b.name), undefined, { sensitivity: "base", numeric: true });
 const sortedZones = list => [...(list || [])].sort(byName);
 /* "Top" (5) is only offered for 4-speed or variable-speed fans (FanAutoType 3 / 2), or when it's
@@ -754,7 +759,7 @@ function renderClimate() {
       </div>
       <div class="target-row">
         ${ctrlZone
-          ? `<div><div class="kicker">Target</div><div class="follow-note">Follows <b>${esc(ctrlZone.Name)}</b> at <b>${t1(ctrlZone.Setpoint)}°C</b></div></div>`
+          ? `<div><div class="kicker">Target</div><div class="follow-note">Follows <b>${esc(prettyName(ctrlZone.Name))}</b> at <b>${t1(ctrlZone.Setpoint)}°C</b></div></div>`
           : `<div><div class="kicker" style="margin-bottom:6px">Target</div>
              <div class="stepper ${pending.sys !== undefined ? "pending" : ""}">
                <button data-action="sys-sp" data-delta="-0.5" aria-label="Lower" ${sp <= lo ? "disabled" : ""}>−</button>
@@ -1093,17 +1098,17 @@ function zoneCard(z) {
   return `<div class="card zone ${z.Mode !== 2 ? "active" : ""}" style="--zc:${zm.color}">
     <div class="zone-top">
       <div style="min-width:0">
-        <div class="zone-name"><span class="n">${esc(z.Name)}</span><span class="idx" title="Controller index">${z.Index}</span></div>
+        <div class="zone-name"><span class="n">${esc(prettyName(z.Name))}</span><span class="idx" title="Controller index">${z.Index}</span></div>
         <div class="zone-state">${zm.label}</div>
       </div>
-      <button class="icon-btn" data-action="zone-more" data-zone="${z.Index}" aria-label="More options for ${esc(z.Name)}">${icon("more")}</button>
+      <button class="icon-btn" data-action="zone-more" data-zone="${z.Index}" aria-label="More options for ${esc(prettyName(z.Name))}">${icon("more")}</button>
     </div>
     <div class="zone-mid">
       ${hasSensor ? `<div class="zone-temp">${(z.Temp / 100).toFixed(1)}<sup>°</sup></div>` : `<div class="zone-temp none">—</div>`}
       ${hasSensor ? `<div class="stepper small ${pending["z" + z.Index] !== undefined ? "pending" : ""}" title="${climate ? "Target temperature" : "Target (used in Climate mode)"}" style="${climate ? "" : "opacity:.6"}">
-        <button data-action="zone-sp" data-zone="${z.Index}" data-delta="-0.5" aria-label="Lower ${esc(z.Name)} target" ${sp <= lo ? "disabled" : ""}>−</button>
+        <button data-action="zone-sp" data-zone="${z.Index}" data-delta="-0.5" aria-label="Lower ${esc(prettyName(z.Name))} target" ${sp <= lo ? "disabled" : ""}>−</button>
         <div class="val">${sp.toFixed(1)}°</div>
-        <button data-action="zone-sp" data-zone="${z.Index}" data-delta="0.5" aria-label="Raise ${esc(z.Name)} target" ${sp >= hi ? "disabled" : ""}>+</button>
+        <button data-action="zone-sp" data-zone="${z.Index}" data-delta="0.5" aria-label="Raise ${esc(prettyName(z.Name))} target" ${sp >= hi ? "disabled" : ""}>+</button>
       </div>` : ""}
     </div>
     ${seg(modes, zm.id, "zone-mode", `data-zone="${z.Index}"`, "small full")}
@@ -1313,7 +1318,7 @@ function zoneDialog(index) {
     : minLocked
       ? `<div class="lock-note">${icon("lock")}Minimum airflow is locked. Turn off "Minimum airflow lock" in Settings → Airflow &amp; dampers to adjust it.</div>`
       : "";
-  const m = openModal(`${modalHead(esc(z.Name) + ` <span class="idx">${z.Index}</span>`)}
+  const m = openModal(`${modalHead(esc(prettyName(z.Name)) + ` <span class="idx">${z.Index}</span>`)}
     <div class="modal-body">
       <label class="field">Name<input type="text" id="zd-name" maxlength="15" value="${esc(z.Name)}"></label>
       <div class="field" style="display:grid;gap:6px"><span class="kicker">Mode</span>
@@ -1352,7 +1357,7 @@ function zoneDialog(index) {
     if (min > max) return toast("Minimum airflow can't be above maximum", false);
     if (!Object.keys(body).length) return closeModal();
     const btn = m.querySelector("#zd-save"); btn.disabled = true;
-    const r = await run(() => api("POST", "zones/" + z.Index, body), `${name || z.Name} updated`);
+    const r = await run(() => api("POST", "zones/" + z.Index, body), `${prettyName(name || z.Name)} updated`);
     btn.disabled = false;
     if (r) { Object.assign(z, r); closeModal(); render(); }
   });
@@ -1362,7 +1367,7 @@ function scheduleDialog(index) {
   const s = state.schedules.find(s => s.Index === index);
   if (!s) return;
   const { start, stop } = schedTimes(s);
-  const zones = sortedZones(state.zones).map(z => ({ idx: z.Index, name: z.Name, cur: s.Zones?.[z.Index] }));
+  const zones = sortedZones(state.zones).map(z => ({ idx: z.Index, name: prettyName(z.Name), cur: s.Zones?.[z.Index] }));
   const days = new Set(DAYS.filter(([k]) => s.DaysEnabled?.[k] === 1).map(([k]) => k));
   const zmOpts = v => [3, 1, 2, 4, 5].map(m => `<option value="${ZONE_MODES[m].id}" ${m === v ? "selected" : ""}>${ZONE_MODES[m].label}</option>`).join("");
   const m = openModal(`${modalHead(`Edit schedule <span class="idx">${s.Index}</span>`)}
@@ -1506,7 +1511,7 @@ document.addEventListener("click", async e => {
   if (a === "zone-mode") {
     if (t.getAttribute("aria-pressed") === "true") return;
     const idx = +t.dataset.zone, z = state.zones.find(z => z.Index === idx);
-    const r = await run(() => api("POST", "zones/" + idx, { mode: t.dataset.value }), `${z.Name}: ${t.textContent.trim()}`);
+    const r = await run(() => api("POST", "zones/" + idx, { mode: t.dataset.value }), `${prettyName(z.Name)}: ${t.textContent.trim()}`);
     if (r) { Object.assign(z, r); render(); }
   }
   if (a === "zone-more") zoneDialog(+t.dataset.zone);

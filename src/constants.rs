@@ -1,6 +1,5 @@
 // izone/src/constants.rs
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use serde::Deserialize;
@@ -216,21 +215,6 @@ pub(crate) fn normalise_ip(raw: &str) -> Option<String> {
 }
 
 
-// Define zones and their corresponding API indices.
-lazy_static::lazy_static! {
-    pub static ref ZONES: HashMap<&'static str, u8> = {
-        let mut m = HashMap::new();
-        m.insert("kitchen", 0);
-        m.insert("study", 1);
-        m.insert("living", 2);
-        m.insert("master", 3);
-        m.insert("work", 4);
-        m.insert("guest", 5);
-        m.insert("kid", 6);
-        m.insert("lounge", 7);
-        m
-    };
-}
 
 // Global verbose flag (needs to be pub for external access)
 pub static mut VERBOSE: bool = false;

@@ -8,7 +8,7 @@ use std::time::Duration; // Added for duration specification
 
 // Corrected imports for API functions and added get_visible_length from helpers
 use crate::api::{make_query_request, make_command_request};
-use crate::constants::{self, ZONES}; // Import the constants module itself, and ZONES
+use crate::constants;
 use crate::helpers::{format_temp, get_battery_level_text, get_zone_type_text, get_visible_length, get_sensor_fault_text, get_rf_signal_text}; // Added get_colored_system_mode
 use crate::models::ZonesV2Response; // Removed ZoneListV2Response from here, will use full path where needed
 
@@ -46,17 +46,76 @@ fn check_airflow_lock(client: &Client, min: bool) {
     }
 }
 
-pub fn control_zone(client: &Client, zone_name: &str, action: &str, value: Option<&str>) {
-    let zone_index = match ZONES.get(zone_name) {
-        Some(&index) => index,
-        None => {
-            eprintln!(
-                "{}",
-                format!("Error: Unknown zone '{}'.\nAvailable zones (index=name): {}", zone_name, crate::helpers::available_zones()).red()
-            );
-            crate::helpers::exit_with_usage();
+// ----------------------------------------------------------------------------
+// Zones by name: names are read live from the controller (where they're stored), so renames
+// made anywhere (web UI, wall controller, `izone zone … set-name`) work straight away.
+// ----------------------------------------------------------------------------
+
+/// How many zones this system has.
+pub fn zone_count(client: &Client) -> Result<u8, String> {
+    let v = make_query_request(client, json!({ "iZoneV2Request": { "Type": 1, "No": 0, "No1": 0 } }))?;
+    v["SystemV2"]["NoOfZones"].as_u64().map(|n| n.min(14) as u8).ok_or_else(|| "Unexpected controller response (no zone count)".to_string())
+}
+
+/// A zone's name as stored on the controller (tidy it with `helpers::pretty_name` to show it).
+fn zone_name_at(client: &Client, index: u8) -> Result<String, String> {
+    let v = make_query_request(client, json!({ "iZoneV2Request": { "Type": 2, "No": index, "No1": 0 } }))?;
+    Ok(v["ZonesV2"]["Name"].as_str().unwrap_or("").trim().to_string())
+}
+
+/// "Master Bed", "master_bed", "MASTER-BED" -> "masterbed"
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Pick a zone by number, by name (ignoring case, spaces and punctuation), or by the unique
+/// beginning of a name. Names come from the controller. Returns (index, name tidied for display).
+pub fn find_zone(client: &Client, input: &str) -> Result<(u8, String), String> {
+    find_zone_raw(client, input).map(|(i, n)| (i, crate::helpers::pretty_name(&n)))
+}
+
+fn find_zone_raw(client: &Client, input: &str) -> Result<(u8, String), String> {
+    let count = zone_count(client)?;
+    let input = input.trim();
+    let listing = |all: &[(u8, String)]| all.iter().map(|(i, n)| format!("{}={}", i, crate::helpers::pretty_name(n))).collect::<Vec<_>>().join(", ");
+    if !input.is_empty() && input.chars().all(|c| c.is_ascii_digit()) {
+        return match input.parse::<u8>() {
+            Ok(i) if i < count => Ok((i, zone_name_at(client, i)?)),
+            _ => Err(format!("There's no zone {} (this system has zones 0-{}; see `izone zone`).", input, count.saturating_sub(1))),
+        };
+    }
+    let want = squash(input);
+    let mut all = Vec::new();
+    for i in 0..count {
+        let name = zone_name_at(client, i)?;
+        if !want.is_empty() && squash(&name) == want {
+            return Ok((i, name)); // exact match: no need to read the rest
         }
-    };
+        all.push((i, name));
+    }
+    let starts: Vec<&(u8, String)> = all.iter().filter(|(_, n)| !want.is_empty() && squash(n).starts_with(&want)).collect();
+    match starts.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] => Err(format!("Unknown zone '{}'. Zones on your controller (number=name): {}", input, listing(&all))),
+        many => Err(format!(
+            "'{}' matches more than one zone: {}. Type more of the name, or the zone number.",
+            input,
+            many.iter().map(|(i, n)| format!("{}={}", i, crate::helpers::pretty_name(n))).collect::<Vec<_>>().join(", ")
+        )),
+    }
+}
+
+/// `find_zone`, or explain and exit.
+pub fn find_zone_or_exit(client: &Client, input: &str) -> (u8, String) {
+    find_zone(client, input).unwrap_or_else(|e| {
+        eprintln!("{}", format!("Error: {}", e).red());
+        crate::helpers::exit_with_usage();
+    })
+}
+
+pub fn control_zone(client: &Client, zone_name: &str, action: &str, value: Option<&str>) {
+    let (zone_index, zone_label) = find_zone_or_exit(client, zone_name);
+    let zone_name = zone_label.as_str();
 
     let capitalized_zone_name = {
         let mut chars = zone_name.chars();
@@ -214,16 +273,8 @@ pub fn control_zone(client: &Client, zone_name: &str, action: &str, value: Optio
 
 
 pub fn get_zone_status(client: &Client, zone_name: &str) {
-    let zone_index = match constants::ZONES.get(zone_name) {
-        Some(&index) => index,
-        None => {
-            eprintln!(
-                "{}",
-                format!("Error: Unknown zone '{}'.\nAvailable zones (index=name): {}", zone_name, crate::helpers::available_zones()).red()
-            );
-            crate::helpers::exit_with_usage();
-        }
-    };
+    let (zone_index, zone_label) = find_zone_or_exit(client, zone_name);
+    let zone_name = zone_label.as_str();
 
     // Changed Type from 3 to 2 for zone status queries
     let query_data = json!({ "iZoneV2Request": { "Type": 2, "No": zone_index, "No1": 0 } });
@@ -275,7 +326,7 @@ pub fn get_zone_status(client: &Client, zone_name: &str) {
     };
 
 
-    print_line("Name:", zone.name.normal().to_string());
+    print_line("Name:", crate::helpers::pretty_name(&zone.name).normal().to_string());
     print_line("Index:", zone.index.to_string().normal().to_string());
     print_line("Mode:", mode_text);
     print_line("Current Temperature:", format!("{}°C", temp_text).cyan().to_string());
@@ -311,16 +362,8 @@ pub fn get_zone_status(client: &Client, zone_name: &str) {
 }
 
 pub fn get_zone_temperature(client: &Client, zone_name: &str) {
-    let zone_index = match constants::ZONES.get(zone_name) {
-        Some(&index) => index,
-        None => {
-            eprintln!(
-                "{}",
-                format!("Error: Unknown zone '{}'.\nAvailable zones (index=name): {}", zone_name, crate::helpers::available_zones()).red()
-            );
-            crate::helpers::exit_with_usage();
-        }
-    };
+    let (zone_index, zone_label) = find_zone_or_exit(client, zone_name);
+    let zone_name = zone_label.as_str();
 
     let query_data = json!({ "iZoneV2Request": { "Type": 2, "No": zone_index, "No1": 0 } });
 
@@ -354,7 +397,7 @@ pub fn get_zone_temperature(client: &Client, zone_name: &str) {
     println!("║ {:^width$} ║", format!("Zone Temperature: {}", capitalized_zone_name_for_header), width = PADDING_WIDTH_TEMP);
     println!("╠{}╣", "═".repeat(BOX_WIDTH_TEMP));
 
-    let message = format!("{} Room Temperature: {}°C", capitalized_zone_name_for_header, temp_text.cyan());
+    let message = format!("Temperature in {}: {}°C", capitalized_zone_name_for_header, temp_text.cyan());
     // Corrected the named argument for padding_width
     let visible_message_length = get_visible_length(&message);
     let spaces_needed = PADDING_WIDTH_TEMP - visible_message_length;
@@ -382,14 +425,8 @@ fn fetch_zone(client: &Client, zone_index: u8) -> crate::models::ZonesV2 {
 }
 
 pub fn set_zone_balance_max(client: &Client, zone_name: &str, max: u8) {
-    let zone_index = match ZONES.get(zone_name) {
-        Some(&index) => index,
-        None => {
-            eprintln!("{}", format!("Error: Unknown zone '{}'.
-Available zones (index=name): {}", zone_name, crate::helpers::available_zones()).red());
-            crate::helpers::exit_with_usage();
-        }
-    };
+    let (zone_index, zone_label) = find_zone_or_exit(client, zone_name);
+    let zone_name = zone_label.as_str();
 
     if max > 100 || max % 5 != 0 {
         eprintln!("{}", "Error: BalanceMax must be 0-100 in steps of 5%".red());
@@ -419,14 +456,8 @@ Available zones (index=name): {}", zone_name, crate::helpers::available_zones())
 }
 
 pub fn set_zone_balance_min(client: &Client, zone_name: &str, min: u8) {
-    let zone_index = match ZONES.get(zone_name) {
-        Some(&index) => index,
-        None => {
-            eprintln!("{}", format!("Error: Unknown zone '{}'.
-Available zones (index=name): {}", zone_name, crate::helpers::available_zones()).red());
-            crate::helpers::exit_with_usage();
-        }
-    };
+    let (zone_index, zone_label) = find_zone_or_exit(client, zone_name);
+    let zone_name = zone_label.as_str();
 
     if min > 100 || min % 5 != 0 {
         eprintln!("{}", "Error: BalanceMin must be 0-100 in steps of 5%".red());
@@ -456,14 +487,8 @@ Available zones (index=name): {}", zone_name, crate::helpers::available_zones())
 }
 
 pub fn set_zone_damper_skip(client: &Client, zone_name: &str, skip: bool) {
-    let zone_index = match ZONES.get(zone_name) {
-        Some(&index) => index,
-        None => {
-            eprintln!("{}", format!("Error: Unknown zone '{}'.
-Available zones (index=name): {}", zone_name, crate::helpers::available_zones()).red());
-            crate::helpers::exit_with_usage();
-        }
-    };
+    let (zone_index, zone_label) = find_zone_or_exit(client, zone_name);
+    let zone_name = zone_label.as_str();
 
     const BOX_WIDTH: usize = 70;
     const PADDING_WIDTH: usize = BOX_WIDTH - 2;
@@ -485,14 +510,8 @@ Available zones (index=name): {}", zone_name, crate::helpers::available_zones())
 }
 
 pub fn set_zone_sensor_calibration(client: &Client, zone_name: &str, calibrate: i8) {
-    let zone_index = match ZONES.get(zone_name) {
-        Some(&index) => index,
-        None => {
-            eprintln!("{}", format!("Error: Unknown zone '{}'.
-Available zones (index=name): {}", zone_name, crate::helpers::available_zones()).red());
-            crate::helpers::exit_with_usage();
-        }
-    };
+    let (zone_index, zone_label) = find_zone_or_exit(client, zone_name);
+    let zone_name = zone_label.as_str();
 
     if calibrate < -50 || calibrate > 50 {
         eprintln!("{}", "Error: Calibration must be between -5.0°C and +5.0°C (-50 to 50)".red());
@@ -518,14 +537,8 @@ Available zones (index=name): {}", zone_name, crate::helpers::available_zones())
 }
 
 pub fn set_zone_bypass(client: &Client, zone_name: &str, bypass: bool) {
-    let zone_index = match ZONES.get(zone_name) {
-        Some(&index) => index,
-        None => {
-            eprintln!("{}", format!("Error: Unknown zone '{}'.
-Available zones (index=name): {}", zone_name, crate::helpers::available_zones()).red());
-            crate::helpers::exit_with_usage();
-        }
-    };
+    let (zone_index, zone_label) = find_zone_or_exit(client, zone_name);
+    let zone_name = zone_label.as_str();
 
     const BOX_WIDTH: usize = 70;
     const PADDING_WIDTH: usize = BOX_WIDTH - 2;
@@ -547,14 +560,8 @@ Available zones (index=name): {}", zone_name, crate::helpers::available_zones())
 }
 
 pub fn set_zone_area(client: &Client, zone_name: &str, area: u8) {
-    let zone_index = match ZONES.get(zone_name) {
-        Some(&index) => index,
-        None => {
-            eprintln!("{}", format!("Error: Unknown zone '{}'.
-Available zones (index=name): {}", zone_name, crate::helpers::available_zones()).red());
-            crate::helpers::exit_with_usage();
-        }
-    };
+    let (zone_index, zone_label) = find_zone_or_exit(client, zone_name);
+    let zone_name = zone_label.as_str();
 
     if area < 1 {
         eprintln!("{}", "Error: Area must be at least 1 m²".red());
@@ -660,7 +667,15 @@ pub fn get_all_zones_summary(client: &Client) {
 
 
 
-    for (&zone_index, zone_name) in ZONES.values().zip(ZONES.keys()) {
+    let zone_count = match zone_count(client) {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("{}", e.red());
+            crate::helpers::exit_with_usage();
+        }
+    };
+    for zone_index in 0..zone_count {
+        let zone_name = format!("Zone {}", zone_index);
 
 
         let query_data = json!({ "iZoneV2Request": { "Type": 2, "No": zone_index, "No1": 0 } });
@@ -750,7 +765,7 @@ pub fn get_all_zones_summary(client: &Client) {
     for zone in &zones_data {
 
 
-        let zone_name_display = zone.name.replace(' ', "_");
+        let zone_name_display = crate::helpers::pretty_name(&zone.name);
 
 
         let zone_mode_text = get_colored_zone_mode(zone.mode);
@@ -910,4 +925,16 @@ pub fn get_all_zones_summary(client: &Client) {
     }
 
 
+}
+#[cfg(test)]
+mod zone_name_tests {
+    use super::squash;
+
+    #[test]
+    fn names_match_loosely() {
+        assert_eq!(squash("Master Bed"), "masterbed");
+        assert_eq!(squash("master_bed"), "masterbed");
+        assert_eq!(squash(" MASTER-BED "), "masterbed");
+        assert_eq!(squash("Kitchen 2"), "kitchen2");
+    }
 }

@@ -5,6 +5,23 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.6.4] - 2026-12-05
+
+### Changed
+- Zone names come from the controller (read live, a few milliseconds), not a list built into
+  the program. Pick a zone by its name (any case; spaces and punctuation ignored; a unique start
+  of a name is enough) or its number. Renames made anywhere work straight away, and `izone zone`
+  shows every zone the controller has. An unknown name lists the controller's zones.
+- Zone names are tidied for display in the CLI and web UI (the stored name isn't changed):
+  `_` and `-` become spaces and each word, and each part after a `/`, starts with a capital,
+  e.g. `master_bed` -> Master Bed, `guest-room` -> Guest Room, `kitchen/family` ->
+  Lounge/Dininy. The rest is kept as stored ("TV Room", "Kid's Den").
+- `izone zone <zone> temp` reads "Temperature in Guest Room: 24.3°C" (was "Guest Room Room
+  Temperature").
+
+### Removed
+- The built-in zone name list in `src/constants.rs` (and the need to edit it and rebuild).
+
 ## [1.6.3] - 2026-12-05
 
 ### Fixed

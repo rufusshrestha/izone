@@ -137,6 +137,31 @@ use std::sync::OnceLock;
 static COMMAND_PATH: OnceLock<String> = OnceLock::new();
 static NETWORK_ERROR: AtomicBool = AtomicBool::new(false);
 
+/// A zone name tidied for display (the controller's stored name isn't changed): `_` and `-`
+/// become spaces, and each word, and each part after a `/`, starts with a capital. The rest is
+/// left as it is, so "TV room" stays "TV Room" and "Kid's Den" keeps its apostrophe.
+/// "master_bed" -> "Master Bed", "guest-room" -> "Guest Room", "kitchen/family" -> "Lounge/Dininy".
+pub fn pretty_name(name: &str) -> String {
+    let spaced: String = name.chars().map(|c| if c == '_' || c == '-' { ' ' } else { c }).collect();
+    spaced
+        .split_whitespace()
+        .map(|word| {
+            let mut out = String::with_capacity(word.len());
+            let mut capital = true;
+            for c in word.chars() {
+                if capital {
+                    out.extend(c.to_uppercase());
+                } else {
+                    out.push(c);
+                }
+                capital = c == '/';
+            }
+            out
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Examples keyed by canonical command path ("" = top level, "zone", "fav set-days", ...).
 /// Shown after every usage/validation error and in `--help`.
 pub const EXAMPLES: &[(&str, &[&str])] = &[
@@ -284,26 +309,23 @@ pub fn exit_with_usage() -> ! {
     std::process::exit(1)
 }
 
-/// Resolve a zone given by name (case-insensitive) or by controller index (e.g. "1")
-/// to its configured zone key. Returns the input lowercased if it can't be resolved,
-/// so the caller's "Unknown zone" error still reports what the user typed.
-pub fn resolve_zone(input: &str) -> String {
-    let lower = input.to_lowercase();
-    if crate::constants::ZONES.contains_key(lower.as_str()) {
-        return lower;
-    }
-    if !lower.is_empty() && lower.chars().all(|c| c.is_ascii_digit()) {
-        let index: u8 = match lower.parse() { Ok(i) => i, Err(_) => return lower };
-        if let Some((name, _)) = crate::constants::ZONES.iter().find(|(_, i)| **i == index) {
-            return name.to_string();
-        }
-    }
-    lower
-}
 
-/// "0=kitchen, 1=study, ..." in controller index order, for error messages.
-pub fn available_zones() -> String {
-    let mut zones: Vec<(&u8, &&str)> = crate::constants::ZONES.iter().map(|(n, i)| (i, n)).collect();
-    zones.sort();
-    zones.iter().map(|(i, n)| format!("{}={}", i, n)).collect::<Vec<_>>().join(", ")
+#[cfg(test)]
+mod pretty_tests {
+    use super::pretty_name;
+
+    #[test]
+    fn pretty_zone_names() {
+        assert_eq!(pretty_name("guest"), "Guest");
+        assert_eq!(pretty_name("master_bed"), "Master Bed");
+        assert_eq!(pretty_name("master bedroom"), "Master Bedroom");
+        assert_eq!(pretty_name("guest-room"), "Guest Room");
+        assert_eq!(pretty_name("  TV  room "), "TV Room", "acronyms kept, spaces tidied");
+        assert_eq!(pretty_name("Kid's Den"), "Kid's Den");
+        assert_eq!(pretty_name("Lounge/Dinin"), "Lounge/Dinin");
+        assert_eq!(pretty_name("kitchen/family"), "Lounge/Dininy");
+        assert_eq!(pretty_name("kitchen/Family"), "Lounge/Dininy");
+        assert_eq!(pretty_name("kid's den"), "Kid's Den", "no capital after an apostrophe");
+        assert_eq!(pretty_name(""), "");
+    }
 }

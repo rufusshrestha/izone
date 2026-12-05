@@ -876,9 +876,9 @@ fn main() {
             };
             system::set_system_fan(&client, fan_speed_string);
         }
-        Commands::Zone(mut args) => {
-            // Accept a zone name or its controller index (e.g. `izone zone 1 off`).
-            args.name = args.name.map(|n| helpers::resolve_zone(&n));
+        Commands::Zone(args) => {
+            // A zone name (as stored on the controller, any case) or its number, e.g. `izone zone 1 off`;
+            // looked up live by each zone command.
             // No action: summary of all zones, or status of the named zone.
             let action = args.action.unwrap_or(if args.name.is_some() { ZoneAction::Status } else { ZoneAction::Summary });
             match action {
@@ -1167,7 +1167,7 @@ fn main() {
                         for setting_str in zone_settings {
                             let parts: Vec<&str> = setting_str.split(':').collect();
                             if parts.len() == 3 {
-                                let zone_name = helpers::resolve_zone(parts[0]);
+                                let zone_name = parts[0].to_string();
                                 let mode_val = parts[1].parse::<u8>().unwrap_or_else(|_| {
                                     eprintln!("Error: Invalid mode value in '{}'. Must be an integer.", setting_str.red());
                                     helpers::exit_with_usage();

@@ -146,26 +146,22 @@ izone_ip = "http://192.168.1.50"
 # solar_ip = "192.168.1.50"
 ```
 
-### Zone Name Configuration
+### Zone Names
 
-Edit `src/constants.rs` to customize zone names for your installation:
+Zone names come from your controller, the same names the wall controller and the web UI show.
+There's nothing to configure: pick a zone by its name (any case; spaces and punctuation don't
+matter, and the start of a name is enough if it's unique) or by its number:
 
-```rust
-pub static ref ZONES: HashMap<&'static str, u8> = {
-    let mut m = HashMap::new();
-    m.insert("kitchen", 0);
-    m.insert("study", 1);
-    m.insert("living", 2);
-    m.insert("master", 3);
-    m.insert("work", 4);
-    m.insert("guest", 5);
-    m.insert("kid", 6);
-    m.insert("lounge", 7);
-    m
-};
+```bash
+izone zone                      # all zones, with their numbers and names
+izone zone master status        # "Master", "master" or "MASTER"
+izone zone "guest room" off     # or guestroom, Guest_Room, guest
+izone zone 3 temp               # by number
+izone zone kitchen set-name "Kitchen"   # rename it on the controller (max 15 characters)
 ```
 
-After editing, rebuild: `cargo build --release`
+Names are read from the controller each time (a few milliseconds), so a rename made anywhere
+works straight away.
 
 ## Usage
 
@@ -907,31 +903,8 @@ echo "Air quality monitoring configured!"
 
 ## Zone Configuration
 
-### Customizing Zone Names
-
-1. Edit `src/constants.rs`:
-```rust
-pub static ref ZONES: HashMap<&'static str, u8> = {
-    let mut m = HashMap::new();
-    m.insert("your_zone_1", 0);
-    m.insert("your_zone_2", 1);
-    // ... add up to 8 zones
-    m
-};
-```
-
-2. Rebuild the project:
-```bash
-cargo build --release
-```
-
-### Zone Index Mapping
-
-Zone indices in the iZone API are 0-based:
-- Zone 0 = First zone
-- Zone 1 = Second zone
-- ...
-- Zone 7 = Eighth zone
+Zone names and numbers come from your controller (see [Zone Names](#zone-names)). Zone numbers
+are 0-based, as in the iZone API: zone 0 is the first zone. `izone zone` lists them.
 
 ## Troubleshooting
 
@@ -983,9 +956,9 @@ chmod 644 ~/.config/izone/config.toml
 **Problem**: "Unknown zone" error
 
 **Solution**:
-- Zone names must match exactly what's defined in `src/constants.rs`
-- Zone names are case-sensitive (use lowercase)
-- Rebuild after editing constants.rs
+- The error lists the zones on your controller (number=name); use one of those names or numbers
+- Names aren't case-sensitive, but must be unique enough: type more of the name, or the number
+- To change a zone's name: `izone zone <zone> set-name "New name"` (or in the web UI)
 
 ### Temperature Values
 
