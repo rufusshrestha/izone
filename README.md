@@ -691,8 +691,12 @@ Grafana dashboards now and automation later. The CLI never connects to a databas
 
 - **What's recorded:** AC system and zone readings, solar readings, weather (including the
   forecast as fetched), every change made (path, request, result, time taken), every web request
-  (status, time taken), errors (controller, inverter, weather) and the automation switch.
-  Passwords are never recorded.
+  (status, time taken), errors (controller, inverter, weather), the automation switch, and
+  izone's own CPU and memory use (and its container's, in Docker). Passwords are never recorded.
+- **Continuously:** a collector in `izone web` reads the controller every 30 s, solar every 10 s,
+  weather every 10 minutes and its own stats every minute, even with no web page open (rows are
+  marked `source = collector`; page refreshes add `web` rows). It shares the pages' caches, so it
+  never doubles the requests to the controller or inverter.
 - **Where:** Docker Compose runs TimescaleDB with its files in `data/postgres` in this folder
   (set `IZONE_DATA_DIR` in `.env` to use another path). `data/` is gitignored. Readings are
   compressed after 7 days and kept; web request logs are kept for 90 days.
@@ -712,6 +716,12 @@ just delete-metrics    # delete all history (asks you to type DELETE)
 
 `just clean` and `just fresh` keep the metrics. Back up `data/postgres` with `just backup-metrics`,
 not by copying the folder while the database runs.
+
+### Recent history
+
+`izone web` also keeps the last 30 minutes of readings in memory (it doesn't need the database),
+for trends such as "is this zone cooling, and how fast?" that the automation will use.
+`/api/history` shows each series' latest value and its 15-minute trend per hour.
 
 ### Automation switch
 

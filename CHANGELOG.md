@@ -5,6 +5,20 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.7.0] - 2026-12-05
+
+### Added
+- Background collector in `izone web`: the controller every 30 s, solar every 10 s, weather
+  every 10 minutes, with no web page open. Uses the same caches and one-at-a-time locks as the
+  pages; rows are marked `source = collector` (page refreshes: `web`). A controller that stops
+  answering is reported once, and again when it recovers.
+- Process and container stats every minute in a new `process_stats` table: uptime, CPU time,
+  memory, threads, open files, and the cgroup's CPU, memory and memory limit (the container's,
+  in Docker). Existing databases get the table automatically (schema version 2).
+- A 30-minute in-memory history of system, zone, solar and outside readings with trends
+  (least-squares °C/h, needing 3+ readings over 5+ minutes), for the automation; works without
+  the database. `GET /api/history` shows the latest values and 15-minute trends.
+
 ## [1.6.5] - 2026-12-05
 
 ### Changed

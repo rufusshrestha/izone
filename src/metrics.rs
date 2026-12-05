@@ -31,7 +31,7 @@ const SPOOL_MAX_BYTES: u64 = 100 * 1024 * 1024;
 const REPLAY_LINES_PER_ROUND: usize = 5_000; // so replaying a backlog never starves new data
 const BACKOFF_MIN: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 
 /// The tables izone writes. Only these names ever reach SQL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,10 +45,11 @@ pub enum Table {
     HttpRequests,
     Errors,
     AutomationChanges,
+    ProcessStats,
 }
 
 impl Table {
-    const ALL: [Table; 8] = [
+    const ALL: [Table; 9] = [
         Table::SystemSnapshots,
         Table::ZoneSnapshots,
         Table::SolarReadings,
@@ -57,6 +58,7 @@ impl Table {
         Table::HttpRequests,
         Table::Errors,
         Table::AutomationChanges,
+        Table::ProcessStats,
     ];
 
     fn name(self) -> &'static str {
@@ -69,6 +71,7 @@ impl Table {
             Table::HttpRequests => "http_requests",
             Table::Errors => "errors",
             Table::AutomationChanges => "automation_changes",
+            Table::ProcessStats => "process_stats",
         }
     }
 }
@@ -296,10 +299,14 @@ CREATE TABLE IF NOT EXISTS http_requests (
     time timestamptz NOT NULL, method text, path text, status smallint, duration_ms real);
 CREATE TABLE IF NOT EXISTS errors (time timestamptz NOT NULL, source text, message text);
 CREATE TABLE IF NOT EXISTS automation_changes (time timestamptz NOT NULL, enabled boolean, source text);
+CREATE TABLE IF NOT EXISTS process_stats (
+    time timestamptz NOT NULL, uptime_seconds double precision, cpu_seconds double precision,
+    rss_bytes bigint, threads integer, open_files integer,
+    container_cpu_seconds double precision, container_memory_bytes bigint, container_memory_limit_bytes bigint);
 CREATE INDEX IF NOT EXISTS zone_snapshots_zone_time ON zone_snapshots (zone, time DESC);
 "#;
 
-/// TimescaleDB setup, run once (schema version 1). Readings are compressed after 7 days. Raw
+/// TimescaleDB setup for schema version 1, run once. Readings are compressed after 7 days. Raw
 /// readings are kept: a retention limit comes with the summaries (phase 3), so no history is
 /// ever dropped before it's summarised. HTTP request logs are kept for 90 days.
 const TIMESCALE_SQL: &str = r#"
@@ -324,6 +331,13 @@ SELECT add_compression_policy('http_requests', INTERVAL '7 days', if_not_exists 
 SELECT add_retention_policy('http_requests', INTERVAL '90 days', if_not_exists => TRUE);
 "#;
 
+/// TimescaleDB setup added in schema version 2 (process and container stats).
+const TIMESCALE_SQL_V2: &str = r#"
+SELECT create_hypertable('process_stats', 'time', if_not_exists => TRUE, migrate_data => TRUE);
+ALTER TABLE process_stats SET (timescaledb.compress);
+SELECT add_compression_policy('process_stats', INTERVAL '7 days', if_not_exists => TRUE);
+"#;
+
 /// Grafana's read-only user (created by the database's first-start script) may read every table.
 const GRANTS_SQL: &str = r#"
 DO $$ BEGIN
@@ -342,8 +356,16 @@ fn migrate(client: &mut postgres::Client) -> Result<String, String> {
     let mut note = String::new();
     if version < SCHEMA_VERSION {
         // TimescaleDB is optional: without it the tables stay plain (no compression).
+        // Each version's setup runs once, in order, so an older database is brought up to date.
         match client.batch_execute("CREATE EXTENSION IF NOT EXISTS timescaledb") {
-            Ok(()) => client.batch_execute(TIMESCALE_SQL).map_err(fail)?,
+            Ok(()) => {
+                if version < 1 {
+                    client.batch_execute(TIMESCALE_SQL).map_err(fail)?;
+                }
+                if version < 2 {
+                    client.batch_execute(TIMESCALE_SQL_V2).map_err(fail)?;
+                }
+            }
             Err(e) => note = format!(" (TimescaleDB isn't available: {}; using plain tables without compression)", short(&e)),
         }
         client.execute("INSERT INTO izone_schema (version) VALUES ($1)", &[&SCHEMA_VERSION]).map_err(fail)?;

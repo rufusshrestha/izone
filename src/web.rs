@@ -46,6 +46,8 @@ struct Ctx {
     solar_scan: Mutex<SolarScan>, // looking for the inverter on the network
     solar_scanning: Mutex<()>,    // one search at a time
     last_activity: Mutex<Instant>,
+    history: Mutex<crate::history::History>, // the last 30 minutes, for trends
+    started: Instant,
     port: u16,
     loopback: bool,
 }
@@ -338,6 +340,8 @@ pub fn run(host: &str, port: u16) {
         solar: Mutex::new(None),
         solar_fetch: Mutex::new(()),
         solar_client: solar::client(),
+        history: Mutex::new(crate::history::History::default()),
+        started: Instant::now(),
         solar_scan: Mutex::new(SolarScan::default()),
         solar_scanning: Mutex::new(()),
         last_activity: Mutex::new(Instant::now() - WARN_ACTIVE_FOR),
@@ -359,6 +363,12 @@ pub fn run(host: &str, port: u16) {
                 }
             }
         });
+    }
+    // Background collector: keeps readings coming (metrics and the 30-minute history) with no
+    // page open. It shares the caches and one-at-a-time locks the pages use.
+    {
+        let ctx = Arc::clone(&ctx);
+        thread::spawn(move || collector(&ctx));
     }
     // Background warning sampler: only while someone is using the UI.
     {
@@ -556,6 +566,7 @@ fn handle(ctx: &Ctx, mut req: Request) {
         }
         (Method::Get, "/api/solar") => return respond_json(req, 200, json!({"ok": true, "data": get_solar(ctx)})),
         (Method::Get, "/api/automation") => return respond_json(req, 200, json!({"ok": true, "data": automation_state()})),
+        (Method::Get, "/api/history") => return respond_json(req, 200, json!({"ok": true, "data": get_history(ctx)})),
         (Method::Post, "/api/automation") => {
             let Some(on) = body.get("enabled").and_then(Value::as_bool) else {
                 return respond_json(req, 400, json!({"ok": false, "error": "enabled (true or false) is required"}));
@@ -854,6 +865,7 @@ fn get_weather(ctx: &Ctx) -> Value {
     };
     let v = match weather::forecast(&ctx.client, location.clone()) {
         Ok(w) => {
+            ctx.history.lock().unwrap_or_else(|p| p.into_inner()).outside.push(crate::history::now(), w.current.temp);
             if metrics::enabled() {
                 let c = &w.current;
                 metrics::record(
@@ -983,6 +995,17 @@ fn get_solar(ctx: &Ctx) -> Value {
             if let Ok(Value::Object(row)) = serde_json::to_value(&r) {
                 metrics::record(Table::SolarReadings, row);
             }
+            {
+                let now = crate::history::now();
+                let mut h = ctx.history.lock().unwrap_or_else(|p| p.into_inner());
+                h.pv.push(now, r.pv_w);
+                if let Some(l) = r.load_w {
+                    h.load.push(now, l);
+                }
+                if let Some(g) = r.grid_w {
+                    h.grid.push(now, g);
+                }
+            }
             v["reading"] = json!(r);
             v["read_at"] = json!(unix_now());
         }
@@ -1027,7 +1050,7 @@ fn sentence(e: &str) -> String {
 
 fn get_system(ctx: &Ctx) -> ApiResult {
     let sys = system(ctx)?;
-    record_system(&sys);
+    record_system(ctx, &sys, "web");
     Ok(sys)
 }
 
@@ -1038,7 +1061,7 @@ fn get_zones(ctx: &Ctx) -> ApiResult {
         zones.push(query(ctx, 2, i, "ZonesV2")?);
     }
     for z in &zones {
-        record_zone(z);
+        record_zone(ctx, z, "web");
     }
     Ok(Value::Array(zones))
 }
@@ -1052,28 +1075,132 @@ fn flag(v: &Value, key: &str) -> bool {
     v.get(key).map_or(false, |x| x.as_bool().unwrap_or_else(|| x.as_i64().unwrap_or(0) != 0))
 }
 
-fn record_system(sys: &Value) {
+/// A fresh system reading: into the history (for trends) and the metrics.
+fn record_system(ctx: &Ctx, sys: &Value, source: &str) {
+    {
+        let now = crate::history::now();
+        let mut h = ctx.history.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(t) = celsius(sys, "Temp") {
+            h.system_temp.push(now, t);
+        }
+        if let Some(t) = celsius(sys, "Setpoint") {
+            h.system_setpoint.push(now, t);
+        }
+        h.system_on.push(now, if num(sys, "SysOn") == 1 { 1.0 } else { 0.0 });
+    }
     if !metrics::enabled() {
         return;
     }
     metrics::record(
         Table::SystemSnapshots,
-        metrics_row! {"source" => "web", "sys_on" => num(sys, "SysOn") == 1, "mode" => sys.get("SysMode"), "fan" => sys.get("SysFan"),
+        metrics_row! {"source" => source, "sys_on" => num(sys, "SysOn") == 1, "mode" => sys.get("SysMode"), "fan" => sys.get("SysFan"),
                       "setpoint" => celsius(sys, "Setpoint"), "temp" => celsius(sys, "Temp"), "supply" => celsius(sys, "Supply"),
                       "sleep_timer" => sys.get("SleepTimer"), "warnings" => sys.get("Warnings"), "ac_error" => sys.get("ACError"), "raw" => sys},
     );
 }
 
-fn record_zone(z: &Value) {
+/// Does this zone have a working temperature sensor (so its temperature means something)?
+fn has_sensor(z: &Value) -> bool {
+    num(z, "SensType") != 255 && num(z, "ZoneType") != 1 && !flag(z, "SensorFault")
+}
+
+/// A fresh zone reading: into the history (zones with a sensor) and the metrics.
+fn record_zone(ctx: &Ctx, z: &Value, source: &str) {
+    if let (Some(i), Some(t), true) = (z.get("Index").and_then(Value::as_u64), celsius(z, "Temp"), has_sensor(z)) {
+        let mut h = ctx.history.lock().unwrap_or_else(|p| p.into_inner());
+        h.zone_temp.entry(i as u8).or_default().push(crate::history::now(), t);
+    }
     if !metrics::enabled() {
         return;
     }
     metrics::record(
         Table::ZoneSnapshots,
-        metrics_row! {"source" => "web", "zone" => z.get("Index"), "name" => z.get("Name"), "mode" => z.get("Mode"),
+        metrics_row! {"source" => source, "zone" => z.get("Index"), "name" => z.get("Name"), "mode" => z.get("Mode"),
                       "temp" => celsius(z, "Temp"), "setpoint" => celsius(z, "Setpoint"), "max_air" => z.get("MaxAir"),
                       "min_air" => z.get("MinAir"), "sensor_fault" => flag(z, "SensorFault"), "damper_fault" => flag(z, "DmpFlt"), "raw" => z},
     );
+}
+
+// ----------------------------------------------------------------------------
+// Background collector
+// ----------------------------------------------------------------------------
+
+const COLLECT_CONTROLLER_EVERY: Duration = Duration::from_secs(30);
+const COLLECT_SOLAR_EVERY: Duration = Duration::from_secs(10);
+const COLLECT_WEATHER_EVERY: Duration = Duration::from_secs(10 * 60);
+const COLLECT_PROCESS_EVERY: Duration = Duration::from_secs(60);
+
+fn collector(ctx: &Ctx) {
+    let start = Instant::now();
+    // Stagger the first rounds a little so startup isn't one burst of requests.
+    let (mut controller, mut solar, mut weather, mut process) = (start, start + Duration::from_secs(2), start + Duration::from_secs(4), start);
+    let mut controller_error: Option<String> = None;
+    loop {
+        let now = Instant::now();
+        if now >= controller {
+            controller = now + COLLECT_CONTROLLER_EVERY;
+            match collect_controller(ctx) {
+                Ok(()) => {
+                    if controller_error.take().is_some() {
+                        println!("{} collector: the controller is answering again", "✓".green());
+                    }
+                }
+                Err(e) => {
+                    // Say it (and record it) when it starts failing or the reason changes, not every 30 s.
+                    if controller_error.as_deref() != Some(&e) {
+                        eprintln!("{} collector: {}", "✗".red(), e.lines().next().unwrap_or(""));
+                        metrics::record(Table::Errors, metrics_row! {"source" => "controller", "message" => e.lines().next().unwrap_or("")});
+                        controller_error = Some(e);
+                    }
+                }
+            }
+        }
+        if now >= solar {
+            solar = now + COLLECT_SOLAR_EVERY;
+            let _ = get_solar(ctx); // records when it actually reads the inverter
+        }
+        if now >= weather {
+            weather = now + COLLECT_WEATHER_EVERY;
+            let _ = get_weather(ctx); // records when it actually fetches
+        }
+        if now >= process {
+            process = now + COLLECT_PROCESS_EVERY;
+            if metrics::enabled() {
+                if let Ok(Value::Object(row)) = serde_json::to_value(crate::procstats::read(ctx.started)) {
+                    metrics::record(Table::ProcessStats, row);
+                }
+            }
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Read the system and every zone (under the controller lock, like a page refresh).
+fn collect_controller(ctx: &Ctx) -> Result<(), String> {
+    let _guard = ctx.device.lock().unwrap_or_else(|p| p.into_inner());
+    let sys = system(ctx).map_err(|(_, e)| e)?;
+    record_system(ctx, &sys, "collector");
+    for i in 0..zone_count(&sys) {
+        let z = query(ctx, 2, i, "ZonesV2").map_err(|(_, e)| e)?;
+        record_zone(ctx, &z, "collector");
+    }
+    Ok(())
+}
+
+/// GET /api/history: the latest reading and 15-minute trend (per hour) of each series.
+fn get_history(ctx: &Ctx) -> Value {
+    use crate::history::Series;
+    const WINDOW: f64 = 15.0 * 60.0;
+    let h = ctx.history.lock().unwrap_or_else(|p| p.into_inner());
+    let summary = |s: &Series| json!({"latest": s.latest(), "trend_per_hour": s.trend_per_hour(WINDOW), "readings": s.len()});
+    let zones: Map<String, Value> = h.zone_temp.iter().map(|(i, s)| (i.to_string(), summary(s))).collect();
+    json!({
+        "window_minutes": 15,
+        "system": {"temp": summary(&h.system_temp), "setpoint": summary(&h.system_setpoint), "on": summary(&h.system_on)},
+        "zones": zones,
+        "solar": {"pv_w": summary(&h.pv), "load_w": summary(&h.load), "grid_w": summary(&h.grid)},
+        "outside": summary(&h.outside),
+    })
 }
 
 fn automation_state() -> Value {
