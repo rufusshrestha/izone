@@ -1,0 +1,12 @@
+# The izone dashboards, loaded from the repo (izone/*.json). They're read-only in Grafana:
+# change them here, or save a copy in Grafana ("Save as") to make your own.
+apiVersion: 1
+providers:
+  - name: izone
+    folder: iZone
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/provisioning/dashboards/izone

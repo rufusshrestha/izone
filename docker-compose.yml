@@ -17,7 +17,9 @@ services:
       IZONE_WEATHER_LOCATION: ${IZONE_WEATHER_LOCATION:-}   # optional, e.g. "Sydney, NSW"; else pick it in Settings
       IZONE_SOLAR_IP: ${IZONE_SOLAR_IP:-}   # optional Fronius inverter address; else found automatically or set in Settings
       IZONE_METRICS_URL: postgres://izone:${POSTGRES_PASSWORD:?run "just up" (it creates them), or set POSTGRES_PASSWORD in .env}@timescaledb:5432/izone
-      TZ: ${TZ:-}   # optional, e.g. Australia/Sydney: ranks weather place matches from your country first
+      TZ: ${TZ:-}   # optional, e.g. Australia/Sydney: ranks weather place matches first, and days on the dashboards
+      IZONE_GRAFANA_PORT: ${GRAFANA_PORT:-3000}   # the web UI's Dashboard button opens Grafana on this port
+      IZONE_GRAFANA_URL: ${IZONE_GRAFANA_URL:-}   # optional: Grafana's full address instead (e.g. behind a proxy), or "off"
     ports:
       - "${IZONE_WEB_PORT:-8080}:8080"   # use "127.0.0.1:8080:8080" to allow this computer only
     volumes:
@@ -63,11 +65,18 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/izone/izone.json
+      # Anyone who can open Grafana may view the dashboards without signing in, like the web UI.
+      # Viewing only: changing anything needs the admin login. GRAFANA_ANONYMOUS=false in .env
+      # requires signing in to view too.
+      GF_AUTH_ANONYMOUS_ENABLED: ${GRAFANA_ANONYMOUS:-true}
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_ANONYMOUS_HIDE_VERSION: "true"
     ports:
       - "${GRAFANA_PORT:-3000}:3000"
     volumes:
       - grafana-state:/var/lib/grafana                               # users and preferences (dashboards come from the repo)
-      - ./contrib/grafana/provisioning:/etc/grafana/provisioning:ro  # data source (and, later, dashboards)
+      - ./contrib/grafana/provisioning:/etc/grafana/provisioning:ro  # data source and dashboards
 
 volumes:
   izone-data:

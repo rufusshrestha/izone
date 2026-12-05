@@ -31,7 +31,7 @@ const SPOOL_MAX_BYTES: u64 = 100 * 1024 * 1024;
 const REPLAY_LINES_PER_ROUND: usize = 5_000; // so replaying a backlog never starves new data
 const BACKOFF_MIN: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 /// The tables izone writes. Only these names ever reach SQL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,6 +280,7 @@ fn insert(client: &mut postgres::Client, batch: &[Record]) -> Result<(), String>
 
 const TABLES_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS izone_schema (version integer NOT NULL);
+CREATE TABLE IF NOT EXISTS izone_info (key text PRIMARY KEY, value text);
 CREATE TABLE IF NOT EXISTS system_snapshots (
     time timestamptz NOT NULL, source text, sys_on boolean, mode smallint, fan smallint,
     setpoint real, temp real, supply real, sleep_timer integer, warnings text, ac_error text, raw jsonb);
@@ -306,9 +307,8 @@ CREATE TABLE IF NOT EXISTS process_stats (
 CREATE INDEX IF NOT EXISTS zone_snapshots_zone_time ON zone_snapshots (zone, time DESC);
 "#;
 
-/// TimescaleDB setup for schema version 1, run once. Readings are compressed after 7 days. Raw
-/// readings are kept: a retention limit comes with the summaries (phase 3), so no history is
-/// ever dropped before it's summarised. HTTP request logs are kept for 90 days.
+/// TimescaleDB setup for schema version 1, run once. Readings are compressed after 7 days and
+/// kept (they're small once compressed). HTTP request logs are kept for 90 days.
 const TIMESCALE_SQL: &str = r#"
 SELECT create_hypertable('system_snapshots', 'time', if_not_exists => TRUE, migrate_data => TRUE);
 SELECT create_hypertable('zone_snapshots', 'time', if_not_exists => TRUE, migrate_data => TRUE);
@@ -338,6 +338,143 @@ ALTER TABLE process_stats SET (timescaledb.compress);
 SELECT add_compression_policy('process_stats', INTERVAL '7 days', if_not_exists => TRUE);
 "#;
 
+/// TimescaleDB setup added in schema version 3: summaries for the dashboards, so years of history
+/// draw quickly. Each is one statement, run on its own (continuous aggregates can't be created or
+/// refreshed inside a transaction).
+/// - 5-minute and hourly summaries of the system, zones and solar, and hourly weather. They're
+///   kept up to date by TimescaleDB and include the latest readings not yet summarised.
+/// - Zone temperatures count only zones with a working sensor (as the web UI shows them).
+/// - izone_*_series(from, to, step seconds): what the dashboards draw. Each reads the raw
+///   readings, the 5-minute or the hourly summary, whichever suits the step.
+/// - izone_daily(from, to, time zone): energy and aircon running hours per day.
+const TIMESCALE_SQL_V3: &[&str] = &[
+    r#"CREATE MATERIALIZED VIEW IF NOT EXISTS system_5m WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+       SELECT time_bucket(INTERVAL '5 minutes', time) AS bucket, avg(temp) AS temp, avg(setpoint) AS setpoint,
+              avg(supply) AS supply, avg(sys_on::int::float8) AS on_fraction
+       FROM system_snapshots GROUP BY 1 WITH NO DATA"#,
+    r#"CREATE MATERIALIZED VIEW IF NOT EXISTS zone_5m WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+       SELECT time_bucket(INTERVAL '5 minutes', time) AS bucket, zone, last(name, time) AS name,
+              avg(CASE WHEN NOT coalesce(sensor_fault, false) AND coalesce((raw->>'SensType')::int, 0) <> 255
+                            AND coalesce((raw->>'ZoneType')::int, 0) <> 1 THEN temp END) AS temp,
+              avg(setpoint) AS setpoint
+       FROM zone_snapshots GROUP BY 1, 2 WITH NO DATA"#,
+    r#"CREATE MATERIALIZED VIEW IF NOT EXISTS solar_5m WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+       SELECT time_bucket(INTERVAL '5 minutes', time) AS bucket, avg(pv_w) AS pv_w, avg(load_w) AS load_w,
+              avg(grid_w) AS grid_w, avg(greatest(grid_w, 0)) AS import_w, avg(greatest(-grid_w, 0)) AS export_w,
+              avg(battery_w) AS battery_w, avg(battery_soc) AS battery_soc
+       FROM solar_readings GROUP BY 1 WITH NO DATA"#,
+    r#"CREATE MATERIALIZED VIEW IF NOT EXISTS system_1h WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+       SELECT time_bucket(INTERVAL '1 hour', bucket) AS bucket, avg(temp) AS temp, avg(setpoint) AS setpoint,
+              avg(supply) AS supply, avg(on_fraction) AS on_fraction
+       FROM system_5m GROUP BY 1 WITH NO DATA"#,
+    r#"CREATE MATERIALIZED VIEW IF NOT EXISTS zone_1h WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+       SELECT time_bucket(INTERVAL '1 hour', bucket) AS bucket, zone, last(name, bucket) AS name,
+              avg(temp) AS temp, avg(setpoint) AS setpoint
+       FROM zone_5m GROUP BY 1, 2 WITH NO DATA"#,
+    r#"CREATE MATERIALIZED VIEW IF NOT EXISTS solar_1h WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+       SELECT time_bucket(INTERVAL '1 hour', bucket) AS bucket, avg(pv_w) AS pv_w, avg(load_w) AS load_w,
+              avg(grid_w) AS grid_w, avg(import_w) AS import_w, avg(export_w) AS export_w,
+              avg(battery_w) AS battery_w, avg(battery_soc) AS battery_soc
+       FROM solar_5m GROUP BY 1 WITH NO DATA"#,
+    r#"CREATE MATERIALIZED VIEW IF NOT EXISTS weather_1h WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+       SELECT time_bucket(INTERVAL '1 hour', time) AS bucket, avg(temp) AS temp, avg(feels_like) AS feels_like,
+              avg(humidity) AS humidity, avg(wind_kmh) AS wind_kmh, avg(uv) AS uv, max(uv) AS uv_max
+       FROM weather_snapshots GROUP BY 1 WITH NO DATA"#,
+    "SELECT add_continuous_aggregate_policy('system_5m', start_offset => INTERVAL '1 day', end_offset => INTERVAL '5 minutes', schedule_interval => INTERVAL '5 minutes', if_not_exists => TRUE)",
+    "SELECT add_continuous_aggregate_policy('zone_5m', start_offset => INTERVAL '1 day', end_offset => INTERVAL '5 minutes', schedule_interval => INTERVAL '5 minutes', if_not_exists => TRUE)",
+    "SELECT add_continuous_aggregate_policy('solar_5m', start_offset => INTERVAL '1 day', end_offset => INTERVAL '5 minutes', schedule_interval => INTERVAL '5 minutes', if_not_exists => TRUE)",
+    "SELECT add_continuous_aggregate_policy('system_1h', start_offset => INTERVAL '3 days', end_offset => INTERVAL '1 hour', schedule_interval => INTERVAL '30 minutes', if_not_exists => TRUE)",
+    "SELECT add_continuous_aggregate_policy('zone_1h', start_offset => INTERVAL '3 days', end_offset => INTERVAL '1 hour', schedule_interval => INTERVAL '30 minutes', if_not_exists => TRUE)",
+    "SELECT add_continuous_aggregate_policy('solar_1h', start_offset => INTERVAL '3 days', end_offset => INTERVAL '1 hour', schedule_interval => INTERVAL '30 minutes', if_not_exists => TRUE)",
+    "SELECT add_continuous_aggregate_policy('weather_1h', start_offset => INTERVAL '3 days', end_offset => INTERVAL '1 hour', schedule_interval => INTERVAL '30 minutes', if_not_exists => TRUE)",
+    // Summarise what's already recorded (a database from before version 3), finest first.
+    "CALL refresh_continuous_aggregate('system_5m', NULL, NULL)",
+    "CALL refresh_continuous_aggregate('zone_5m', NULL, NULL)",
+    "CALL refresh_continuous_aggregate('solar_5m', NULL, NULL)",
+    "CALL refresh_continuous_aggregate('system_1h', NULL, NULL)",
+    "CALL refresh_continuous_aggregate('zone_1h', NULL, NULL)",
+    "CALL refresh_continuous_aggregate('solar_1h', NULL, NULL)",
+    "CALL refresh_continuous_aggregate('weather_1h', NULL, NULL)",
+    r#"CREATE OR REPLACE FUNCTION izone_system_series(p_from timestamptz, p_to timestamptz, p_step double precision)
+       RETURNS TABLE ("time" timestamptz, temp float8, setpoint float8, supply float8, on_pct float8)
+       LANGUAGE sql STABLE AS $$
+         WITH s AS (SELECT make_interval(secs => greatest(p_step, 30)) AS step)
+         SELECT time_bucket(s.step, r.time), avg(r.temp), avg(r.setpoint), avg(r.supply), 100 * avg(r.sys_on::int::float8)
+           FROM system_snapshots r, s WHERE p_step < 300 AND r.time >= p_from AND r.time < p_to GROUP BY 1
+         UNION ALL
+         SELECT time_bucket(s.step, m.bucket), avg(m.temp), avg(m.setpoint), avg(m.supply), 100 * avg(m.on_fraction)
+           FROM system_5m m, s WHERE p_step >= 300 AND p_step < 3600 AND m.bucket >= p_from - INTERVAL '5 minutes' AND m.bucket < p_to GROUP BY 1
+         UNION ALL
+         SELECT time_bucket(s.step, h.bucket), avg(h.temp), avg(h.setpoint), avg(h.supply), 100 * avg(h.on_fraction)
+           FROM system_1h h, s WHERE p_step >= 3600 AND h.bucket >= p_from - INTERVAL '1 hour' AND h.bucket < p_to GROUP BY 1
+         ORDER BY 1
+       $$"#,
+    // Zone names tidied for display, as the web UI and CLI show them ("master_bed" -> "Master Bed").
+    r#"CREATE OR REPLACE FUNCTION izone_pretty(p text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+         SELECT string_agg(upper(left(w, 1)) || substr(w, 2), '' ORDER BY n)
+           FROM regexp_split_to_table(regexp_replace(trim(translate(p, '_-', '  ')), '\s+', ' ', 'g'), '(?<=[ /])')
+                WITH ORDINALITY AS t(w, n)
+       $$"#,
+    r#"CREATE OR REPLACE FUNCTION izone_zone_series(p_from timestamptz, p_to timestamptz, p_step double precision)
+       RETURNS TABLE ("time" timestamptz, zone smallint, name text, temp float8, setpoint float8)
+       LANGUAGE sql STABLE AS $$
+         WITH s AS (SELECT make_interval(secs => greatest(p_step, 30)) AS step)
+         SELECT t, z, coalesce(izone_pretty(n), 'Zone ' || (z + 1)), temp, setpoint FROM (
+           SELECT time_bucket(s.step, r.time) AS t, r.zone AS z, last(r.name, r.time) AS n,
+                  avg(CASE WHEN NOT coalesce(r.sensor_fault, false) AND coalesce((r.raw->>'SensType')::int, 0) <> 255
+                                AND coalesce((r.raw->>'ZoneType')::int, 0) <> 1 THEN r.temp END) AS temp, avg(r.setpoint) AS setpoint
+             FROM zone_snapshots r, s WHERE p_step < 300 AND r.time >= p_from AND r.time < p_to GROUP BY 1, 2
+           UNION ALL
+           SELECT time_bucket(s.step, m.bucket), m.zone, last(m.name, m.bucket), avg(m.temp), avg(m.setpoint)
+             FROM zone_5m m, s WHERE p_step >= 300 AND p_step < 3600 AND m.bucket >= p_from - INTERVAL '5 minutes' AND m.bucket < p_to GROUP BY 1, 2
+           UNION ALL
+           SELECT time_bucket(s.step, h.bucket), h.zone, last(h.name, h.bucket), avg(h.temp), avg(h.setpoint)
+             FROM zone_1h h, s WHERE p_step >= 3600 AND h.bucket >= p_from - INTERVAL '1 hour' AND h.bucket < p_to GROUP BY 1, 2
+         ) x ORDER BY 1, 2
+       $$"#,
+    r#"CREATE OR REPLACE FUNCTION izone_solar_series(p_from timestamptz, p_to timestamptz, p_step double precision)
+       RETURNS TABLE ("time" timestamptz, pv_w float8, load_w float8, grid_w float8, battery_w float8, battery_soc float8)
+       LANGUAGE sql STABLE AS $$
+         WITH s AS (SELECT make_interval(secs => greatest(p_step, 10)) AS step)
+         SELECT time_bucket(s.step, r.time), avg(r.pv_w), avg(r.load_w), avg(r.grid_w), avg(r.battery_w), avg(r.battery_soc)
+           FROM solar_readings r, s WHERE p_step < 300 AND r.time >= p_from AND r.time < p_to GROUP BY 1
+         UNION ALL
+         SELECT time_bucket(s.step, m.bucket), avg(m.pv_w), avg(m.load_w), avg(m.grid_w), avg(m.battery_w), avg(m.battery_soc)
+           FROM solar_5m m, s WHERE p_step >= 300 AND p_step < 3600 AND m.bucket >= p_from - INTERVAL '5 minutes' AND m.bucket < p_to GROUP BY 1
+         UNION ALL
+         SELECT time_bucket(s.step, h.bucket), avg(h.pv_w), avg(h.load_w), avg(h.grid_w), avg(h.battery_w), avg(h.battery_soc)
+           FROM solar_1h h, s WHERE p_step >= 3600 AND h.bucket >= p_from - INTERVAL '1 hour' AND h.bucket < p_to GROUP BY 1
+         ORDER BY 1
+       $$"#,
+    r#"CREATE OR REPLACE FUNCTION izone_weather_series(p_from timestamptz, p_to timestamptz, p_step double precision)
+       RETURNS TABLE ("time" timestamptz, temp float8, feels_like float8, humidity float8, uv float8)
+       LANGUAGE sql STABLE AS $$
+         WITH s AS (SELECT make_interval(secs => greatest(p_step, 600)) AS step)
+         SELECT time_bucket(s.step, r.time), avg(r.temp), avg(r.feels_like), avg(r.humidity), avg(r.uv)
+           FROM weather_snapshots r, s WHERE p_step < 3600 AND r.time >= p_from AND r.time < p_to GROUP BY 1
+         UNION ALL
+         SELECT time_bucket(s.step, h.bucket), avg(h.temp), avg(h.feels_like), avg(h.humidity), avg(h.uv)
+           FROM weather_1h h, s WHERE p_step >= 3600 AND h.bucket >= p_from - INTERVAL '1 hour' AND h.bucket < p_to GROUP BY 1
+         ORDER BY 1
+       $$"#,
+    // Per day in the given time zone. Each 5-minute summary is 1/12 of an hour: W -> Wh.
+    r#"CREATE OR REPLACE FUNCTION izone_daily(p_from timestamptz, p_to timestamptz, p_tz text)
+       RETURNS TABLE ("time" timestamptz, ac_hours float8, pv_kwh float8, load_kwh float8, import_kwh float8, export_kwh float8)
+       LANGUAGE sql STABLE AS $$
+         WITH sys AS (
+           SELECT time_bucket(INTERVAL '1 day', bucket, p_tz) AS day, sum(on_fraction) / 12 AS ac_hours
+             FROM system_5m WHERE bucket >= p_from - INTERVAL '1 day' AND bucket < p_to GROUP BY 1),
+         sol AS (
+           SELECT time_bucket(INTERVAL '1 day', bucket, p_tz) AS day, sum(pv_w) / 12000 AS pv_kwh, sum(load_w) / 12000 AS load_kwh,
+                  sum(import_w) / 12000 AS import_kwh, sum(export_w) / 12000 AS export_kwh
+             FROM solar_5m WHERE bucket >= p_from - INTERVAL '1 day' AND bucket < p_to GROUP BY 1)
+         SELECT coalesce(sys.day, sol.day), sys.ac_hours, sol.pv_kwh, sol.load_kwh, sol.import_kwh, sol.export_kwh
+           FROM sys FULL JOIN sol ON sys.day = sol.day
+          WHERE coalesce(sys.day, sol.day) >= time_bucket(INTERVAL '1 day', p_from, p_tz)
+          ORDER BY 1
+       $$"#,
+];
+
 /// Grafana's read-only user (created by the database's first-start script) may read every table.
 const GRANTS_SQL: &str = r#"
 DO $$ BEGIN
@@ -365,13 +502,38 @@ fn migrate(client: &mut postgres::Client) -> Result<String, String> {
                 if version < 2 {
                     client.batch_execute(TIMESCALE_SQL_V2).map_err(fail)?;
                 }
+                if version < 3 {
+                    for sql in TIMESCALE_SQL_V3 {
+                        client.batch_execute(sql).map_err(fail)?;
+                    }
+                }
             }
             Err(e) => note = format!(" (TimescaleDB isn't available: {}; using plain tables without compression)", short(&e)),
         }
         client.execute("INSERT INTO izone_schema (version) VALUES ($1)", &[&SCHEMA_VERSION]).map_err(fail)?;
     }
     client.batch_execute(GRANTS_SQL).map_err(fail)?;
+    // The local time zone, for the dashboards' "per day" figures. Only a name the database knows.
+    client
+        .execute(
+            "INSERT INTO izone_info (key, value) SELECT 'timezone', name FROM pg_timezone_names WHERE name = $1 LIMIT 1
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            &[&local_timezone()],
+        )
+        .map_err(fail)?;
     Ok(note)
+}
+
+/// This computer's time zone name (e.g. "Australia/Sydney"): TZ, else where /etc/localtime
+/// points, else "UTC".
+fn local_timezone() -> String {
+    let from_env = std::env::var("TZ").ok().map(|v| v.trim().trim_start_matches(':').to_string()).filter(|v| !v.is_empty());
+    let from_link = || {
+        let target = fs::read_link("/etc/localtime").ok()?;
+        let s = target.to_string_lossy();
+        s.split_once("zoneinfo/").map(|(_, name)| name.to_string())
+    };
+    from_env.or_else(from_link).unwrap_or_else(|| "UTC".into())
 }
 
 // ----------------------------------------------------------------------------

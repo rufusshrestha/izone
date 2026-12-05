@@ -53,6 +53,10 @@ weather_location = "Sydney, NSW"
 
 # Metrics database for `izone web` (Docker Compose sets this). The CLI never uses it.
 metrics_url = "postgres://izone:PASSWORD@localhost:5432/izone"
+
+# Where the web UI's Dashboard button opens Grafana, or "off" to hide it. Without it, the button
+# points at port 3000 on the same host as the web UI (when metrics are recorded).
+grafana_url = "http://grafana.example.net:3000"
 ```
 
 `izone_ip` accepts `http://` or `https://` addresses and host names (`http://izone.local`);
@@ -119,5 +123,5 @@ curl -s -X POST -d '{"iZoneV2Request":{"Type":1,"No":0,"No1":0}}' http://<contro
 - **Nothing to configure** to get started: the first run finds the controller and inverter and
   asks for your location; `izone setup` repeats it.
 - **To fix a value:** environment variable, or a key in `~/.config/izone/config.toml`.
-- **Keys:** `izone_ip`, `solar_ip`, `weather_location`, `metrics_url`.
+- **Keys:** `izone_ip`, `solar_ip`, `weather_location`, `metrics_url`, `grafana_url`.
 - **Priority:** environment variable → config file (XDG → current dir → home) → saved by setup.

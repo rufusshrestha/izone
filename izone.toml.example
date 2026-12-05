@@ -22,3 +22,7 @@
 # Optional: record metrics from `izone web` in PostgreSQL/TimescaleDB (Docker Compose sets this).
 # The CLI never connects to a database.
 # metrics_url = "postgres://izone:PASSWORD@localhost:5432/izone"
+
+# Optional: where the web UI's Dashboard button opens Grafana ("off" hides it). Without it, the
+# button points at port 3000 on the same host as the web UI, when metrics are recorded.
+# grafana_url = "http://grafana.example.net:3000"

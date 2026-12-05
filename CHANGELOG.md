@@ -5,6 +5,24 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.8.0] - 2026-12-05
+
+### Added
+- Grafana dashboards, provisioned from `contrib/grafana/provisioning/dashboards/`: **iZone**
+  (temperatures, zones, aircon, solar, energy and aircon hours per day, weather; Grafana's home
+  page) and **iZone service** (requests, response times, CPU, memory, commands, errors).
+- Summaries for fast charts over years (schema version 3, applied automatically): 5-minute and
+  hourly continuous aggregates of the system, zones and solar, and hourly weather, kept up to
+  date by TimescaleDB, plus `izone_*_series` and `izone_daily` functions that pick the right one
+  for the range shown. Existing readings are summarised on upgrade; raw readings are kept.
+- A **Dashboard** button in the web UI (chart icon) that opens Grafana: same host, port 3000 by
+  default (`GRAFANA_PORT`); `IZONE_GRAFANA_URL` / `grafana_url` to change it, `off` to hide it.
+  `GET /api/dashboard` (open) tells the page where.
+- Grafana dashboards can be viewed without signing in (read-only, like the web UI); editing
+  needs the admin login. `GRAFANA_ANONYMOUS=false` in `.env` turns this off.
+- `izone web` saves its time zone in the database, for "per day" figures. `just up` saves this
+  computer's time zone as `TZ` in `.env`.
+
 ## [1.7.0] - 2026-12-05
 
 ### Added

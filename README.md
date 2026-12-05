@@ -700,14 +700,38 @@ Grafana dashboards now and automation later. The CLI never connects to a databas
 - **Where:** Docker Compose runs TimescaleDB with its files in `data/postgres` in this folder
   (set `IZONE_DATA_DIR` in `.env` to use another path). `data/` is gitignored. Readings are
   compressed after 7 days and kept; web request logs are kept for 90 days.
-- **Grafana** runs at http://localhost:3000 (`just grafana`; user `admin`, password
-  `GRAFANA_ADMIN_PASSWORD` in `.env`). It reads the database with its own read-only user. Its
-  connection is set up from `contrib/grafana/provisioning/`.
+- **Grafana** runs at http://localhost:3000 (`just grafana`). Anyone who can reach it can view
+  the dashboards without signing in, like the web UI; changing anything needs the admin login
+  (user `admin`, password `GRAFANA_ADMIN_PASSWORD` in `.env`). Set `GRAFANA_ANONYMOUS=false` in
+  `.env` to require signing in to view too. It reads the database with its own read-only user. Its
+  connection and dashboards are set up from `contrib/grafana/provisioning/`.
 - **Never in the way:** if the database is down or slow, izone carries on; rows wait in a spool
   (`metrics-spool/` in izone's data folder, up to 100 MB) and are sent when it's back.
 - **Optional:** without `IZONE_METRICS_URL` (or `metrics_url` in the config file), nothing is
   recorded. Outside Docker, point it at any PostgreSQL; without TimescaleDB the tables stay
-  plain (no compression).
+  plain (no compression, no summaries, and the dashboards don't work).
+
+#### Dashboards
+
+Two dashboards come with izone (folder **iZone** in Grafana; the first is Grafana's home page):
+
+- **iZone:** inside, outside, aircon, solar now and today; every zone's temperature with the
+  outside temperature; the controller's temperature, setpoint and supply air; how much of the
+  time the aircon ran; solar, home use and grid power; energy per day (solar, home use, bought,
+  sold); aircon hours per day; weather and UV.
+- **iZone service:** requests per minute by result, response times, CPU and memory, the changes
+  sent to the aircon, errors, and the automation switch.
+
+The web UI's **Dashboard** button (chart icon, top right) opens the iZone dashboard. It's shown
+when metrics are recorded, and points at port 3000 (`GRAFANA_PORT`) on the same host as the web
+UI. Set `IZONE_GRAFANA_URL` (or `grafana_url` in the config file) if Grafana is elsewhere, e.g.
+behind a proxy, or to `off` to hide the button.
+
+Any time range draws quickly, even years: the database keeps 5-minute and hourly summaries up to
+date, and each chart reads the raw readings, the 5-minute or the hourly summary depending on the
+range shown. Raw readings are kept too. "Per day" figures use your time zone (`TZ` in `.env`,
+filled in by `just up`). The dashboards are read-only in Grafana: change the JSON in
+`contrib/grafana/provisioning/dashboards/izone/`, or use "Save as" in Grafana for your own copy.
 
 ```bash
 just backup-metrics    # save a backup to data/backups/ (pg_dump)

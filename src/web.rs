@@ -567,6 +567,10 @@ fn handle(ctx: &Ctx, mut req: Request) {
         (Method::Get, "/api/solar") => return respond_json(req, 200, json!({"ok": true, "data": get_solar(ctx)})),
         (Method::Get, "/api/automation") => return respond_json(req, 200, json!({"ok": true, "data": automation_state()})),
         (Method::Get, "/api/history") => return respond_json(req, 200, json!({"ok": true, "data": get_history(ctx)})),
+        (Method::Get, "/api/dashboard") => {
+            let port = std::env::var("IZONE_GRAFANA_PORT").ok().and_then(|p| p.trim().parse().ok()).unwrap_or(GRAFANA_PORT);
+            return respond_json(req, 200, json!({"ok": true, "data": dashboard_link(constants::grafana_url_setting(), metrics::enabled(), port)}));
+        }
         (Method::Post, "/api/automation") => {
             let Some(on) = body.get("enabled").and_then(Value::as_bool) else {
                 return respond_json(req, 400, json!({"ok": false, "error": "enabled (true or false) is required"}));
@@ -1203,6 +1207,26 @@ fn get_history(ctx: &Ctx) -> Value {
     })
 }
 
+/// Grafana's usual port; with no `grafana_url`, the Dashboard button points here on the same
+/// host as the web UI (IZONE_GRAFANA_PORT changes it; Docker Compose sets it from GRAFANA_PORT).
+const GRAFANA_PORT: u16 = 3000;
+/// The dashboard the button opens (its uid in contrib/grafana/provisioning/dashboards/izone).
+const GRAFANA_DASHBOARD_PATH: &str = "/d/izone";
+
+/// The web UI's Dashboard button. With a Grafana address set, it opens that ("off" hides the
+/// button). Without one it's shown only when metrics are recorded, and the page builds the
+/// link from its own host name and `port` (the server can't know which name the browser uses).
+fn dashboard_link(setting: Option<String>, recording: bool, port: u16) -> Value {
+    match setting.as_deref().map(str::trim) {
+        Some(off) if off.eq_ignore_ascii_case("off") => json!({"show": false, "url": null, "port": port, "path": GRAFANA_DASHBOARD_PATH}),
+        Some(base) => {
+            let base = if base.contains("://") { base.to_string() } else { format!("http://{}", base) };
+            json!({"show": true, "url": format!("{}{}", base.trim_end_matches('/'), GRAFANA_DASHBOARD_PATH), "port": port, "path": GRAFANA_DASHBOARD_PATH})
+        }
+        None => json!({"show": recording, "url": null, "port": port, "path": GRAFANA_DASHBOARD_PATH}),
+    }
+}
+
 fn automation_state() -> Value {
     json!({"enabled": automation::enabled(), "acting": automation::ACTING, "recording": metrics::enabled()})
 }
@@ -1727,7 +1751,7 @@ mod tests {
                        (Method::Post, "/api/weather/location"), (Method::Post, "/api/solar/config"), (Method::Post, "/api/solar/discover")] {
             assert!(is_protected(&m, p), "{} {} should need the password", m, p);
         }
-        for (m, p) in [(Method::Get, "/api/system"), (Method::Post, "/api/system"), (Method::Get, "/api/zones"), (Method::Post, "/api/zones/1"),
+        for (m, p) in [(Method::Get, "/api/dashboard"), (Method::Get, "/api/system"), (Method::Post, "/api/system"), (Method::Get, "/api/zones"), (Method::Post, "/api/zones/1"),
                        (Method::Get, "/api/schedules"), (Method::Post, "/api/schedules/0"), (Method::Post, "/api/filter-cleaned"),
                        (Method::Get, "/api/weather"), (Method::Get, "/api/solar")] {
             assert!(!is_protected(&m, p), "{} {} should be open", m, p);
@@ -1773,5 +1797,16 @@ mod tests {
         let s: Vec<(u64, &str)> = (0..=35).step_by(5).map(|t| (t, "none")).collect();
         assert_eq!(steady_after(&s), "none");
         assert_eq!(WarningSamples::default().steady(), "none");
+    }
+
+    #[test]
+    fn dashboard_button() {
+        let off = dashboard_link(None, false, 3000);
+        assert_eq!(off["show"], false, "no metrics, no address: hidden");
+        let same_host = dashboard_link(None, true, 3001);
+        assert_eq!((same_host["show"].clone(), same_host["url"].clone(), same_host["port"].clone()), (json!(true), Value::Null, json!(3001)));
+        assert_eq!(dashboard_link(Some("https://grafana.example.net/".into()), false, 3000)["url"], "https://grafana.example.net/d/izone");
+        assert_eq!(dashboard_link(Some("myserver:3000".into()), false, 3000)["url"], "http://myserver:3000/d/izone");
+        assert_eq!(dashboard_link(Some(" Off ".into()), true, 3000)["show"], false);
     }
 }

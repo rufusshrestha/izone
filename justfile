@@ -75,7 +75,7 @@ configure:
 grafana:
     #!/usr/bin/env bash
     port=$(grep -s '^GRAFANA_PORT=' .env | cut -d= -f2- || true)
-    echo "Grafana: http://localhost:${port:-3000}  (user: admin, password: GRAFANA_ADMIN_PASSWORD in .env)"
+    echo "Grafana: http://localhost:${port:-3000}  (viewing needs no login; to edit: user admin, password GRAFANA_ADMIN_PASSWORD in .env)"
 
 # Save a backup of the metrics database to data/backups/
 backup-metrics:
@@ -301,6 +301,12 @@ _ensure-env:
         [[ $k == GRAFANA_ADMIN_PASSWORD ]] && mkdir -p "$dir" && touch "$dir/.grafana-first-login"
       fi
     done
+    # This computer's time zone, for "per day" figures on the dashboards and weather place matches.
+    if ! grep -qs '^TZ=' .env; then
+      tz=$(timedatectl show -p Timezone --value 2>/dev/null || true)
+      [[ -n "$tz" ]] || tz=$(readlink /etc/localtime 2>/dev/null | sed -n 's|.*zoneinfo/||p')
+      if [[ -n "$tz" ]]; then printf 'TZ=%s\n' "$tz" >> .env; echo "✓ time zone $tz saved in .env"; fi
+    fi
     chmod 600 .env
     mkdir -p "$dir"
 
@@ -339,7 +345,7 @@ _first-login:
     [[ -f "$dir/.grafana-first-login" ]] || exit 0
     gport=$(grep -s '^GRAFANA_PORT=' .env | cut -d= -f2- || true)
     pw=$(grep -s '^GRAFANA_ADMIN_PASSWORD=' .env | cut -d= -f2- || true)
-    echo "✓ Grafana: http://localhost:${gport:-3000}  user: admin  password: $pw"
+    echo "✓ Grafana: http://localhost:${gport:-3000}  (open to view; to edit, user: admin  password: $pw)"
     echo "  (saved in .env as GRAFANA_ADMIN_PASSWORD; shown only this once; 'just grafana' shows where it is)"
     rm -f "$dir/.grafana-first-login"
 

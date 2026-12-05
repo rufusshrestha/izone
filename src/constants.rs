@@ -17,6 +17,8 @@ pub struct Config {
     pub solar_ip: Option<String>,
     /// PostgreSQL/TimescaleDB connection for `izone web` metrics. See metrics.rs.
     pub metrics_url: Option<String>,
+    /// Where Grafana is, for the web UI's Dashboard button ("off" hides it). See web.rs.
+    pub grafana_url: Option<String>,
 }
 
 /// Config file locations, in priority order.
@@ -42,6 +44,18 @@ pub fn metrics_url_setting() -> Option<String> {
     }
     let path = config_paths().into_iter().find(|p| p.exists())?;
     let v = toml::from_str::<Config>(&fs::read_to_string(&path).ok()?).ok()?.metrics_url?;
+    (!v.trim().is_empty()).then(|| v.trim().to_string())
+}
+
+/// The Grafana address for the web UI's Dashboard button: IZONE_GRAFANA_URL, else `grafana_url`
+/// in the config file in use. None = not set (the button then points at port 3000 on the same
+/// host as the web UI, when metrics are on). "off" hides the button.
+pub fn grafana_url_setting() -> Option<String> {
+    if let Ok(v) = std::env::var("IZONE_GRAFANA_URL") {
+        return (!v.trim().is_empty()).then(|| v.trim().to_string());
+    }
+    let path = config_paths().into_iter().find(|p| p.exists())?;
+    let v = toml::from_str::<Config>(&fs::read_to_string(&path).ok()?).ok()?.grafana_url?;
     (!v.trim().is_empty()).then(|| v.trim().to_string())
 }
 

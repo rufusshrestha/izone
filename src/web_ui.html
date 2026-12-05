@@ -414,6 +414,7 @@ input[type=range]:disabled { opacity: .4; cursor: not-allowed; filter: grayscale
     </nav>
     <div class="topbar-right">
       <div class="conn"><span class="dot" id="conn-dot"></span><span id="conn-text">Connecting…</span></div>
+      <a class="icon-btn" id="dashboard" hidden target="_blank" rel="noopener" title="Dashboards: history in Grafana (opens a new tab)" aria-label="Dashboards (Grafana, opens a new tab)"><i data-icon="chart"></i></a>
       <button class="icon-btn" id="theme" aria-label="Theme"></button>
       <button class="icon-btn" id="refresh" aria-label="Refresh" title="Refresh"><i data-icon="refresh"></i></button>
     </div>
@@ -440,6 +441,7 @@ const ICONS = {
   auto: '<path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18 3v4h-4M6 21v-4h4"/>',
   power: '<path d="M12 3v9"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/>',
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
+  chart: '<path d="M4 4v16h16"/><path d="M8 15l3.5-4 3 2.5L20 7"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
@@ -1639,6 +1641,19 @@ setInterval(() => {
 setInterval(() => updateConnText(), 5000);
 setInterval(() => { if (!document.hidden && state.tab === "climate") loadSolar(); }, SOLAR_EVERY);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !modalEl && state.tab !== "settings") refresh(); });
+
+/* Dashboard button: shown when there's history to see (metrics on) or a Grafana address is set.
+   With no address, Grafana is assumed on the same host as this page (the server can't know
+   which name the browser used to reach it), on plain HTTP as Grafana serves by default. */
+async function loadDashboardLink() {
+  try {
+    const d = await api("GET", "dashboard", undefined, undefined, true);
+    const a = document.getElementById("dashboard");
+    a.href = d.url || `http://${location.hostname}:${d.port}${d.path}`;
+    a.hidden = !d.show;
+  } catch (e) {}
+}
+loadDashboardLink();
 
 const requestedTab = () => ["climate", "schedules", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "climate";
 hydrateIcons();
