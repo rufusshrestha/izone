@@ -300,9 +300,14 @@ P.append(barchart(g, "Energy per day",
 P.append(barchart(g, "Aircon hours per day", "SELECT time, ac_hours AS \"Hours on\" FROM izone_daily($__timeFrom(), $__timeTo(), '$tz') ORDER BY 1",
     "h", [color_of("Hours on", BLUE)], w=8, h=9))
 # --- Efficiency: daily bars, each with its 7-day trend (dashed line, same colour, same axis) -------
-EFF = "FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz') ORDER BY 1"
+EFF = "FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz')"
+# Each day's dot at its midday, kept inside the range shown (a day's midnight is often outside a
+# short range, e.g. the last 12 hours).
+DAY_POINT = "greatest(least(time + INTERVAL '12 hours', $__timeTo()::timestamptz), $__timeFrom()::timestamptz)"
 
-def with_trend(g, title, columns, unit, desc, w=12, h=9, min_=None, max_=None, stack=False, extra=()):
+NEEDS_BASELINE = "No estimate yet: izone needs to see the aircon off for an hour to learn the home's use without it"
+
+def with_trend(g, title, columns, unit, desc, w=12, h=9, min_=None, max_=None, stack=False, extra=(), no_value=None):
     """columns: (column, trend column or None, label, colour). Each day as a dot (stacked bars when
     `stack`: bars for several series side by side would overlap), its 7-day trend as a dashed line."""
     sel = ", ".join(f'{c} AS "{label}"' + (f', {t} AS "{label} (7-day trend)"' if t else "") for c, t, label, _ in columns)
@@ -318,8 +323,13 @@ def with_trend(g, title, columns, unit, desc, w=12, h=9, min_=None, max_=None, s
                                 {"id": "custom.showPoints", "value": "never"},
                                 {"id": "custom.stacking", "value": {"mode": "none", "group": "A"}}]
             overrides.append(o)
-    p = timeseries(g, title, [target(f"SELECT time, {sel} {EFF}")], unit, w=w, h=h, decimals=1, min_=min_, max_=max_,
+    # Rows with nothing to draw are left out, so an empty chart shows its message (Grafana shows
+    # "no value" only when there are no rows at all).
+    shown = [x for c, t, _, _ in columns for x in (c, t) if x and not x.startswith("NULL")]
+    p = timeseries(g, title, [target(f"SELECT {DAY_POINT} AS time, {sel} {EFF} WHERE coalesce({', '.join(shown)}) IS NOT NULL ORDER BY 1")], unit, w=w, h=h, decimals=1, min_=min_, max_=max_,
                    bars=True, stack=stack, color={"mode": "fixed", "fixedColor": NEUTRAL}, overrides=list(overrides) + list(extra), desc=desc)
+    if no_value:
+        p["fieldConfig"]["defaults"]["noValue"] = no_value
     p["fieldConfig"]["defaults"]["custom"]["barAlignment"] = 0
     p["fieldConfig"]["defaults"]["custom"]["barWidthFactor"] = 0.6
     p["options"]["tooltip"]["sort"] = "none"
@@ -330,11 +340,13 @@ P.append(with_trend(g, "Aircon efficiency", [("cooling_eff", "cooling_eff_trend"
     "suffix: °C·h/kWh",
     "Estimated. How many degrees the aircon held the house away from the outside temperature, for how long, per kWh "
     "(e.g. 10 °C below outside for 5 hours on 10 kWh = 5). Higher is better. Aircon energy is the home's use above its "
-    "average while the aircon was off that day. Days with under half an hour or 0.5 kWh of running are left out."))
+    "average while the aircon was off that day. Days with under half an hour or 0.5 kWh of running are left out.",
+    no_value=NEEDS_BASELINE))
 P.append(with_trend(g, "Aircon energy (estimated)", [("cooling_kwh", None, "Cooling", BLUE), ("heating_kwh", None, "Heating", ORANGE),
                                                      ("NULL::float8", "aircon_kwh_trend", "Total", NEUTRAL)],
-    "kwatth", "Estimated aircon energy per day: the home's use above its average while the aircon was off that day. "
-    "The dashed line is the 7-day trend of the total.", min_=0, stack=True,
+    "kwatth", "Estimated aircon energy per day: the home's use above its average while the aircon was off that day "
+    "(or the previous week's, on days it barely stopped). "
+    "The dashed line is the 7-day trend of the total.", min_=0, stack=True, no_value=NEEDS_BASELINE,
     extra=[{"matcher": {"id": "byName", "options": "Total"}, "properties": [{"id": "custom.hideFrom", "value": {"legend": True, "tooltip": True, "viz": True}}]}]))
 P.append(with_trend(g, "Energy efficiency", [("self_sufficiency", "self_sufficiency_trend", "Self-sufficiency", BLUE),
                                              ("solar_used", "solar_used_trend", "Solar used at home", ORANGE)],

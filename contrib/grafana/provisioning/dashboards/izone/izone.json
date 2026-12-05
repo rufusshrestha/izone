@@ -2590,7 +2590,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT time, cooling_eff AS \"Cooling\", cooling_eff_trend AS \"Cooling (7-day trend)\", heating_eff AS \"Heating\", heating_eff_trend AS \"Heating (7-day trend)\" FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz') ORDER BY 1"
+          "rawSql": "SELECT greatest(least(time + INTERVAL '12 hours', $__timeTo()::timestamptz), $__timeFrom()::timestamptz) AS time, cooling_eff AS \"Cooling\", cooling_eff_trend AS \"Cooling (7-day trend)\", heating_eff AS \"Heating\", heating_eff_trend AS \"Heating (7-day trend)\" FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz') WHERE coalesce(cooling_eff, cooling_eff_trend, heating_eff, heating_eff_trend) IS NOT NULL ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -2617,7 +2617,8 @@
             "barAlignment": 0,
             "barWidthFactor": 0.6
           },
-          "decimals": 1
+          "decimals": 1,
+          "noValue": "No estimate yet: izone needs to see the aircon off for an hour to learn the home's use without it"
         },
         "overrides": [
           {
@@ -2781,7 +2782,7 @@
       "type": "timeseries",
       "id": 30,
       "title": "Aircon energy (estimated)",
-      "description": "Estimated aircon energy per day: the home's use above its average while the aircon was off that day. The dashed line is the 7-day trend of the total.",
+      "description": "Estimated aircon energy per day: the home's use above its average while the aircon was off that day (or the previous week's, on days it barely stopped). The dashed line is the 7-day trend of the total.",
       "gridPos": {
         "x": 12,
         "y": 77,
@@ -2802,7 +2803,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT time, cooling_kwh AS \"Cooling\", heating_kwh AS \"Heating\", NULL::float8 AS \"Total\", aircon_kwh_trend AS \"Total (7-day trend)\" FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz') ORDER BY 1"
+          "rawSql": "SELECT greatest(least(time + INTERVAL '12 hours', $__timeTo()::timestamptz), $__timeFrom()::timestamptz) AS time, cooling_kwh AS \"Cooling\", heating_kwh AS \"Heating\", NULL::float8 AS \"Total\", aircon_kwh_trend AS \"Total (7-day trend)\" FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz') WHERE coalesce(cooling_kwh, heating_kwh, aircon_kwh_trend) IS NOT NULL ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -2830,7 +2831,8 @@
             "barWidthFactor": 0.6
           },
           "decimals": 1,
-          "min": 0
+          "min": 0,
+          "noValue": "No estimate yet: izone needs to see the aircon off for an hour to learn the home's use without it"
         },
         "overrides": [
           {
@@ -2982,7 +2984,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT time, self_sufficiency AS \"Self-sufficiency\", self_sufficiency_trend AS \"Self-sufficiency (7-day trend)\", solar_used AS \"Solar used at home\", solar_used_trend AS \"Solar used at home (7-day trend)\" FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz') ORDER BY 1"
+          "rawSql": "SELECT greatest(least(time + INTERVAL '12 hours', $__timeTo()::timestamptz), $__timeFrom()::timestamptz) AS time, self_sufficiency AS \"Self-sufficiency\", self_sufficiency_trend AS \"Self-sufficiency (7-day trend)\", solar_used AS \"Solar used at home\", solar_used_trend AS \"Solar used at home (7-day trend)\" FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz') WHERE coalesce(self_sufficiency, self_sufficiency_trend, solar_used, solar_used_trend) IS NOT NULL ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -3196,7 +3198,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT time, cooling_delta AS \"Cooling\", cooling_delta_trend AS \"Cooling (7-day trend)\", heating_delta AS \"Heating\", heating_delta_trend AS \"Heating (7-day trend)\" FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz') ORDER BY 1"
+          "rawSql": "SELECT greatest(least(time + INTERVAL '12 hours', $__timeTo()::timestamptz), $__timeFrom()::timestamptz) AS time, cooling_delta AS \"Cooling\", cooling_delta_trend AS \"Cooling (7-day trend)\", heating_delta AS \"Heating\", heating_delta_trend AS \"Heating (7-day trend)\" FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz') WHERE coalesce(cooling_delta, cooling_delta_trend, heating_delta, heating_delta_trend) IS NOT NULL ORDER BY 1"
         }
       ],
       "fieldConfig": {

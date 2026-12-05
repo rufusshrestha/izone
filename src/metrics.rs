@@ -31,7 +31,7 @@ const SPOOL_MAX_BYTES: u64 = 100 * 1024 * 1024;
 const REPLAY_LINES_PER_ROUND: usize = 5_000; // so replaying a backlog never starves new data
 const BACKOFF_MIN: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 
 /// The tables izone writes. Only these names ever reach SQL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -485,7 +485,8 @@ const TIMESCALE_SQL_V3: &[&str] = &[
 ///   izone_control_share(from, to) each zone's share of the aircon's running time as control zone.
 /// - izone_efficiency_daily(from, to, time zone): per day, with 7-day trends.
 ///   * Aircon energy is estimated: the home's use above its average while the aircon was off
-///     that day (the aircon's own power isn't measured).
+///     that day (at least an hour off), else the previous 7 days' average; unknown (NULL, not 0)
+///     until izone has seen the aircon off. The aircon's own power isn't measured.
 ///   * Efficiency = degree-hours held (outside vs inside, while running) per estimated kWh.
 ///     Days with under half an hour or 0.5 kWh of running are left out (too little to judge).
 ///   * Self-sufficiency and solar used at home, in %.
@@ -541,16 +542,21 @@ const TIMESCALE_SQL_V4: &[&str] = &[
              LEFT JOIN solar_5m s ON s.bucket = a.bucket
              LEFT JOIN weather_1h w ON w.bucket = time_bucket(INTERVAL '1 hour', a.bucket)
             WHERE a.bucket >= p_from - INTERVAL '8 days' AND a.bucket < p_to),
-         base AS (SELECT day, avg(load_w) FILTER (WHERE cf + hf = 0) AS baseline_w FROM b GROUP BY day),
+         -- The home without the aircon: its average use while the aircon was off that day (with at
+         -- least an hour off), else the average of the previous 7 days' figures, else unknown.
+         own AS (SELECT day, CASE WHEN count(*) FILTER (WHERE cf + hf = 0) >= 12 THEN avg(load_w) FILTER (WHERE cf + hf = 0) END AS w
+                   FROM b GROUP BY day),
+         base AS (SELECT day, coalesce(w, avg(w) OVER (ORDER BY day RANGE BETWEEN INTERVAL '7 days' PRECEDING AND INTERVAL '1 day' PRECEDING)) AS baseline_w
+                    FROM own),
          d AS (
            SELECT b.day,
                   sum(cf) / 12 AS cool_h, sum(hf) / 12 AS heat_h,
                   sum(cf * (outside - inside)) / 12 AS cool_lift,
                   sum(hf * (inside - outside)) / 12 AS heat_lift,
-                  sum(CASE WHEN outside IS NOT NULL THEN cf * greatest(load_w - base.baseline_w, 0) END) / 12000 AS cool_kwh_w,
-                  sum(CASE WHEN outside IS NOT NULL THEN hf * greatest(load_w - base.baseline_w, 0) END) / 12000 AS heat_kwh_w,
-                  sum(cf * greatest(load_w - base.baseline_w, 0)) / 12000 AS cool_kwh,
-                  sum(hf * greatest(load_w - base.baseline_w, 0)) / 12000 AS heat_kwh,
+                  sum(CASE WHEN outside IS NOT NULL AND base.baseline_w IS NOT NULL THEN cf * greatest(load_w - base.baseline_w, 0) END) / 12000 AS cool_kwh_w,
+                  sum(CASE WHEN outside IS NOT NULL AND base.baseline_w IS NOT NULL THEN hf * greatest(load_w - base.baseline_w, 0) END) / 12000 AS heat_kwh_w,
+                  sum(CASE WHEN base.baseline_w IS NOT NULL THEN cf * greatest(load_w - base.baseline_w, 0) END) / 12000 AS cool_kwh,
+                  sum(CASE WHEN base.baseline_w IS NOT NULL THEN hf * greatest(load_w - base.baseline_w, 0) END) / 12000 AS heat_kwh,
                   avg(cd) AS cd, avg(hd) AS hd,
                   100 * (1 - sum(import_w) / nullif(sum(load_w), 0)) AS ss,
                   100 * (1 - sum(export_w) / nullif(sum(pv_w), 0)) AS su
@@ -564,7 +570,7 @@ const TIMESCALE_SQL_V4: &[&str] = &[
          SELECT * FROM (
            SELECT day, ce, he,
                   avg(ce) OVER w AS ce_t, avg(he) OVER w AS he_t,
-                  cool_kwh, heat_kwh, avg(coalesce(cool_kwh, 0) + coalesce(heat_kwh, 0)) OVER w AS kwh_t,
+                  cool_kwh, heat_kwh, avg(cool_kwh + heat_kwh) OVER w AS kwh_t,
                   ss, su, avg(ss) OVER w AS ss_t, avg(su) OVER w AS su_t,
                   cd, hd, avg(cd) OVER w AS cd_t, avg(hd) OVER w AS hd_t
              FROM e
@@ -573,6 +579,18 @@ const TIMESCALE_SQL_V4: &[&str] = &[
          ORDER BY 1
        $$"#,
 ];
+
+/// Schema version 5: a database that got an early version 4 (before the control zone was added)
+/// has aircon_5m without ctrl_zone. Rebuild it (it's a summary: recalculated from the readings),
+/// then version 4's setup runs again (every statement in it is safe to repeat).
+const TIMESCALE_SQL_V5: &str = r#"
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM timescaledb_information.continuous_aggregates WHERE view_name = 'aircon_5m')
+     AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'aircon_5m' AND column_name = 'ctrl_zone') THEN
+    DROP MATERIALIZED VIEW aircon_5m;
+  END IF;
+END $$;
+"#;
 
 /// Grafana's read-only user (created by the database's first-start script) may read every table.
 const GRANTS_SQL: &str = r#"
@@ -606,7 +624,9 @@ fn migrate(client: &mut postgres::Client) -> Result<String, String> {
                         client.batch_execute(sql).map_err(fail)?;
                     }
                 }
-                if version < 4 {
+                if version < 5 {
+                    // Versions 4 and 5 together: repair an early aircon_5m, then version 4's setup.
+                    client.batch_execute(TIMESCALE_SQL_V5).map_err(fail)?;
                     for sql in TIMESCALE_SQL_V4 {
                         client.batch_execute(sql).map_err(fail)?;
                     }

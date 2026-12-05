@@ -5,6 +5,19 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.9.1] - 2026-12-05
+
+### Fixed
+- **Controller following** and **Time as control zone** had no data on a database that got an
+  early version of schema 4 (its `aircon_5m` summary had no control zone). Schema version 5
+  rebuilds that summary from the readings when needed and re-applies version 4's setup; it runs
+  on every upgrade path.
+- Estimated aircon energy showed 0 kWh (and efficiency nothing) when there was no baseline, i.e.
+  izone hadn't yet seen the aircon off. It's now unknown, the charts say why, and a day with less
+  than an hour of aircon-off time uses the previous 7 days' baseline.
+- Daily efficiency points sat at midnight, outside short ranges ("Data outside time range"): each
+  day's dot is now at its midday, kept inside the range shown.
+
 ## [1.9.0] - 2026-12-05
 
 ### Added
