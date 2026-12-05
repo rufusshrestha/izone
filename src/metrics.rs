@@ -133,6 +133,70 @@ pub fn start(url: &str) -> Result<String, String> {
     Ok(target)
 }
 
+/// Recent readings from the metrics database, for `izone web`'s in-memory history at startup (so
+/// trends don't wait for new readings). Times are unix seconds.
+#[derive(Default, Debug)]
+pub struct Recent {
+    /// (time, temperature, setpoint, on)
+    pub system: Vec<(f64, Option<f64>, Option<f64>, Option<bool>)>,
+    /// (time, zone, temperature): zones with a working sensor only, as the live readings.
+    pub zones: Vec<(f64, i16, f64)>,
+    /// (time, production, home use, grid)
+    pub solar: Vec<(f64, Option<f64>, Option<f64>, Option<f64>)>,
+    /// (time, outside temperature)
+    pub outside: Vec<(f64, f64)>,
+}
+
+impl Recent {
+    pub fn len(&self) -> usize {
+        self.system.len() + self.zones.len() + self.solar.len() + self.outside.len()
+    }
+}
+
+/// Read the last `seconds` of readings (one short connection, 5-second timeout).
+pub fn recent(url: &str, seconds: f64) -> Result<Recent, String> {
+    let mut config: postgres::Config = url.parse().map_err(|_| "the metrics URL isn't a valid PostgreSQL URL".to_string())?;
+    config.connect_timeout(Duration::from_secs(5));
+    config.application_name("izone (history)");
+    let mut client = config.connect(postgres::NoTls).map_err(|e| format!("can't connect to the database: {}", short(&e)))?;
+    let fail = |e: postgres::Error| format!("can't read recent readings: {}", short(&e));
+    let since = "now() - make_interval(secs => $1)";
+    let epoch = "extract(epoch FROM time)::float8";
+    let mut r = Recent::default();
+    for row in client
+        .query(&format!("SELECT {epoch}, temp::float8, setpoint::float8, sys_on FROM system_snapshots WHERE time > {since} ORDER BY time"), &[&seconds])
+        .map_err(fail)?
+    {
+        r.system.push((row.get(0), row.get(1), row.get(2), row.get(3)));
+    }
+    for row in client
+        .query(
+            &format!(
+                "SELECT {epoch}, zone, temp::float8 FROM zone_snapshots WHERE time > {since} AND temp IS NOT NULL \
+                 AND NOT coalesce(sensor_fault, false) AND coalesce((raw->>'SensType')::int, 0) <> 255 \
+                 AND coalesce((raw->>'ZoneType')::int, 0) <> 1 ORDER BY time"
+            ),
+            &[&seconds],
+        )
+        .map_err(fail)?
+    {
+        r.zones.push((row.get(0), row.get(1), row.get(2)));
+    }
+    for row in client
+        .query(&format!("SELECT {epoch}, pv_w::float8, load_w::float8, grid_w::float8 FROM solar_readings WHERE time > {since} ORDER BY time"), &[&seconds])
+        .map_err(fail)?
+    {
+        r.solar.push((row.get(0), row.get(1), row.get(2), row.get(3)));
+    }
+    for row in client
+        .query(&format!("SELECT {epoch}, temp::float8 FROM weather_snapshots WHERE time > {since} AND temp IS NOT NULL ORDER BY time"), &[&seconds])
+        .map_err(fail)?
+    {
+        r.outside.push((row.get(0), row.get(1)));
+    }
+    Ok(r)
+}
+
 fn describe(c: &postgres::Config) -> String {
     let host = c
         .get_hosts()

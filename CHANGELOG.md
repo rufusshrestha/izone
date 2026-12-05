@@ -5,10 +5,18 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
-## [Unreleased]
+## [1.10.1] - 2026-12-05
+
+### Added
+- With metrics on, `izone web` loads the last 30 minutes of readings from the database at startup
+  (in the background), so zone trends show at once after a restart instead of after about 5
+  minutes. If the database is down, the history starts empty as before.
 
 ### Changed
 - A steady zone trend (→) is shown with a green arrow.
+- Faster Docker rebuilds: the Dockerfile caches cargo's downloaded crates and build output between
+  builds (BuildKit cache mounts), so `just up` after a code change recompiles only izone (about
+  12 s here, instead of every dependency). `docker builder prune` clears the cache.
 
 ## [1.10.0] - 2026-12-05
 

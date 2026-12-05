@@ -3,7 +3,7 @@
 // `izone web`: a small local web server with a JSON API and a single-page UI.
 // All device access goes through one mutex so requests reach the controller one at a time.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::net::IpAddr;
 use std::process::exit;
@@ -362,6 +362,22 @@ pub fn run(host: &str, port: u16) {
                     println!("Found {} Fronius inverters; choose one in Settings", found.len());
                 }
             }
+        });
+    }
+    // With metrics on, fill the 30-minute history from the database, so trends show at once after
+    // a restart instead of after ~5 minutes of new readings. In the background: never delays
+    // startup, and a database that's down just means the history starts empty.
+    if let Some(url) = constants::metrics_url_setting().filter(|_| metrics::enabled()) {
+        let ctx = Arc::clone(&ctx);
+        thread::spawn(move || match metrics::recent(&url, crate::history::KEEP_SECONDS) {
+            Ok(r) => {
+                let n = r.len();
+                load_history(&ctx, r);
+                if n > 0 {
+                    println!("{} trends: loaded {} readings from the last 30 minutes", "✓".green(), n);
+                }
+            }
+            Err(e) => eprintln!("{} trends: {} (they'll start from new readings)", "✗".red(), e),
         });
     }
     // Background collector: keeps readings coming (metrics and the 30-minute history) with no
@@ -1101,6 +1117,27 @@ fn record_system(ctx: &Ctx, sys: &Value, source: &str) {
                       "setpoint" => celsius(sys, "Setpoint"), "temp" => celsius(sys, "Temp"), "supply" => celsius(sys, "Supply"),
                       "sleep_timer" => sys.get("SleepTimer"), "warnings" => sys.get("Warnings"), "ac_error" => sys.get("ACError"), "raw" => sys},
     );
+}
+
+/// Merge readings from the metrics database into the in-memory history (see `metrics::recent`).
+fn load_history(ctx: &Ctx, r: metrics::Recent) {
+    let mut h = ctx.history.lock().unwrap_or_else(|p| p.into_inner());
+    h.system_temp.merge(r.system.iter().filter_map(|(t, v, _, _)| v.map(|v| (*t, v))));
+    h.system_setpoint.merge(r.system.iter().filter_map(|(t, _, v, _)| v.map(|v| (*t, v))));
+    h.system_on.merge(r.system.iter().filter_map(|(t, _, _, on)| on.map(|on| (*t, if on { 1.0 } else { 0.0 }))));
+    let mut zones: BTreeMap<u8, Vec<(f64, f64)>> = BTreeMap::new();
+    for (t, z, v) in &r.zones {
+        if let Ok(z) = u8::try_from(*z) {
+            zones.entry(z).or_default().push((*t, *v));
+        }
+    }
+    for (z, points) in zones {
+        h.zone_temp.entry(z).or_default().merge(points);
+    }
+    h.pv.merge(r.solar.iter().filter_map(|(t, v, _, _)| v.map(|v| (*t, v))));
+    h.load.merge(r.solar.iter().filter_map(|(t, _, v, _)| v.map(|v| (*t, v))));
+    h.grid.merge(r.solar.iter().filter_map(|(t, _, _, v)| v.map(|v| (*t, v))));
+    h.outside.merge(r.outside);
 }
 
 /// Does this zone have a working temperature sensor (so its temperature means something)?

@@ -776,8 +776,9 @@ not by copying the folder while the database runs.
 for trends such as "is this zone cooling, and how fast?" that the automation will use.
 `/api/history` shows each series' latest value and its 15-minute trend per hour. Each zone card in
 the web UI shows its trend under the temperature: **↓ 1.2°/h** cooling, **↑ 0.6°/h** warming,
-**→ steady** (under 0.2 °C an hour either way). It appears about 5 minutes after `izone web`
-starts, once there are enough readings.
+**→ steady** (under 0.2 °C an hour either way). With metrics on, `izone web` loads the last 30
+minutes from the database when it starts, so trends show at once after a restart; without
+metrics they appear after about 5 minutes of new readings.
 
 ### Automation switch
 

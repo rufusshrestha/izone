@@ -39,6 +39,19 @@ impl Series {
         }
     }
 
+    /// Add readings from elsewhere (e.g. the metrics database at startup), in any order, among
+    /// those already here: sorted by time, a reading at a time already present is skipped, and
+    /// the series is trimmed to the last 30 minutes.
+    pub fn merge(&mut self, points: impl IntoIterator<Item = (f64, f64)>) {
+        let mut all: Vec<(f64, f64)> = self.0.drain(..).chain(points.into_iter().filter(|(t, v)| t.is_finite() && v.is_finite())).collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all.dedup_by(|b, a| b.0 == a.0);
+        if let Some(&(end, _)) = all.last() {
+            all.retain(|(t, _)| end - *t <= KEEP_SECONDS);
+        }
+        self.0 = all.into();
+    }
+
     pub fn latest(&self) -> Option<f64> {
         self.0.back().map(|(_, v)| *v)
     }
@@ -108,6 +121,22 @@ mod tests {
         assert_eq!(s.latest(), Some(40.0), "older readings are ignored");
         s.push(2500.0, f64::NAN);
         assert_eq!(s.latest(), Some(40.0), "non-numbers are ignored");
+    }
+
+    #[test]
+    fn merges_older_readings() {
+        // Live readings at minutes 20..=25 arrived first; the database adds minutes 0..=24.
+        let mut s = series(&(20..=25).map(|m| (m as f64 * 60.0, 20.0)).collect::<Vec<_>>());
+        s.merge((0..=24).map(|m| (m as f64 * 60.0, 10.0)).chain([(f64::NAN, 1.0)]));
+        assert_eq!(s.len(), 26, "minutes 0..=25, the overlap (20..=24) counted once");
+        assert_eq!(s.latest(), Some(20.0), "the newest reading stays the latest");
+        assert_eq!(s.0.front().copied(), Some((0.0, 10.0)));
+        // Readings older than 30 minutes before the newest are dropped.
+        s.merge([(-3600.0, 5.0)]);
+        assert_eq!(s.len(), 26);
+        // Live readings keep arriving after a merge.
+        s.push(26.0 * 60.0, 21.0);
+        assert_eq!(s.latest(), Some(21.0));
     }
 
     #[test]

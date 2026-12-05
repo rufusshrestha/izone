@@ -7,14 +7,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libs
  && rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
-RUN cargo build --release --locked
+# Cache mounts keep cargo's downloaded crates and build output between builds, so a rebuild
+# compiles only what changed (izone itself, usually) instead of every dependency. The cache is
+# Docker's build cache, not part of the image; `docker builder prune` clears it.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/src/target \
+    cargo build --release --locked && cp target/release/izone /usr/local/bin/izone
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libssl3 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin izone \
  && mkdir -p /data && chown izone:izone /data && chmod 700 /data
-COPY --from=build /src/target/release/izone /usr/local/bin/izone
+COPY --from=build /usr/local/bin/izone /usr/local/bin/izone
 USER izone
 # The web password (encrypted) and its key live in the /data volume.
 ENV HOME=/data XDG_CONFIG_HOME=/data/config XDG_DATA_HOME=/data/share
