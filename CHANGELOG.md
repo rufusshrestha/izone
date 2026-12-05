@@ -5,6 +5,11 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [Unreleased]
+
+### Changed
+- A steady zone trend (→) is shown with a green arrow.
+
 ## [1.10.0] - 2026-12-05
 
 ### Added
