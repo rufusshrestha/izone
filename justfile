@@ -1,8 +1,14 @@
 # iZone: common tasks. Run `just` to list them.
 #
-#   just up          set up anything missing (controller address, port), then start the web UI in Docker
-#   just fresh       start over: remove the container and data volume (password, weather location), rebuild, start
-#   just clean       remove everything: container, image, data volume (web password), .env, local web data, build output
+#   just up          set up anything missing (controller address, port, database passwords), then start in Docker
+#   just fresh       start over: remove the containers and volumes (password, saved locations), rebuild, start
+#   just clean       remove containers, image, volumes, local web data and build output (keeps the metrics)
+#   just grafana     where the dashboards are
+#   just backup-metrics / just delete-metrics
+#   just install     build and install the izone command (~/.cargo/bin or ~/.local/bin; asks before sudo)
+#   just uninstall   remove everything izone installed, except the metrics
+#
+# Metrics live in data/postgres (or IZONE_DATA_DIR in .env). Only `just delete-metrics` removes them.
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -14,12 +20,14 @@ default:
 up: _ensure-env
     docker compose up -d --build
     @just _wait
+    @just _first-login
 
-# Start over in Docker: remove the container and its data volume (web password, weather location), then rebuild and start
+# Start over in Docker: remove the containers and volumes (Settings password, saved locations), then rebuild and start
 fresh: _ensure-env
     #!/usr/bin/env bash
     set -euo pipefail
-    echo "This removes the izone-web container and its data volume: your web password and saved weather location."
+    echo "This removes the containers and their volumes: your Settings password, saved weather location and inverter,"
+    echo "the automation switch, and Grafana's users and preferences. The metrics in data/ are kept."
     echo "Then it rebuilds from the current code and starts again (you'll choose a new Settings password in the browser)."
     read -rp "Continue? [y/N] " ok
     [[ "$ok" =~ ^[Yy]([Ee][Ss])?$ ]] || { echo "Cancelled. Nothing was removed."; exit 0; }
@@ -27,6 +35,7 @@ fresh: _ensure-env
     docker compose down -v
     docker compose up -d --build
     just _wait
+    just _first-login
 
 # Set the controller address and web port (saved in .env, which docker compose reads)
 configure:
@@ -34,8 +43,16 @@ configure:
     set -euo pipefail
     cur_ip=$(grep -s '^IZONE_IP=' .env | cut -d= -f2- || true)
     cur_port=$(grep -s '^IZONE_WEB_PORT=' .env | cut -d= -f2- || true)
-    read -rp "iZone controller address [${cur_ip:-http://192.168.1.50}]: " ip
-    ip=${ip:-${cur_ip:-http://192.168.1.50}}
+    if [[ -z "$cur_ip" ]]; then
+      cur_ip=$(just _discover)
+      [[ -n "$cur_ip" ]] && echo "Found an iZone controller on your network: $cur_ip"
+    fi
+    while true; do
+      if [[ -n "$cur_ip" ]]; then read -rp "iZone controller address [$cur_ip]: " ip; else read -rp "iZone controller address: " ip; fi
+      ip=${ip:-$cur_ip}
+      [[ -n "$ip" ]] && break
+      echo "Enter the controller's IP address (izone discover looks for it)."
+    done
     [[ "$ip" =~ ^https?:// ]] || ip="http://$ip"
     while true; do
       read -rp "Web UI port [${cur_port:-8080}]: " port
@@ -43,8 +60,45 @@ configure:
       [[ "$port" =~ ^[0-9]+$ ]] && (( port >= 1 && port <= 65535 )) && break
       echo "Enter a number from 1 to 65535."
     done
-    printf 'IZONE_IP=%s\nIZONE_WEB_PORT=%s\n' "$ip" "$port" > .env
+    # Update just these two keys: .env also holds the database passwords, which must be kept.
+    touch .env && chmod 600 .env
+    for kv in "IZONE_IP=$ip" "IZONE_WEB_PORT=$port"; do
+      k=${kv%%=*}
+      grep -v "^$k=" .env > .env.tmp || true
+      printf '%s\n' "$kv" >> .env.tmp
+      mv .env.tmp .env
+    done
+    chmod 600 .env
     echo "✓ Saved to .env (controller $ip, port $port)"
+
+# Show the Grafana address and login (the admin password is in .env)
+grafana:
+    #!/usr/bin/env bash
+    port=$(grep -s '^GRAFANA_PORT=' .env | cut -d= -f2- || true)
+    echo "Grafana: http://localhost:${port:-3000}  (user: admin, password: GRAFANA_ADMIN_PASSWORD in .env)"
+
+# Save a backup of the metrics database to data/backups/
+backup-metrics:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir=$(grep -s '^IZONE_DATA_DIR=' .env | cut -d= -f2- || true); dir="${dir:-./data}/backups"
+    mkdir -p "$dir"
+    f="$dir/izone-metrics-$(date +%Y%m%d-%H%M%S).dump"
+    docker compose exec -T timescaledb pg_dump -U izone -d izone -Fc > "$f"
+    echo "✓ Backup saved: $f ($(du -h "$f" | cut -f1))"
+
+# Delete ALL metrics history (asks you to type DELETE)
+delete-metrics:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "This permanently deletes all metrics history in the database (data/postgres). Backups in data/backups are kept."
+    read -rp "Type DELETE to continue: " ok
+    [[ "$ok" == "DELETE" ]] || { echo "Cancelled. Nothing was removed."; exit 0; }
+    docker compose rm -sf timescaledb
+    # The files belong to the database's user, so remove them from inside its image.
+    docker compose run --rm --no-deps --entrypoint sh timescaledb -c 'rm -rf /var/lib/postgresql/data/* /var/lib/postgresql/data/.[!.]* 2>/dev/null || true'
+    docker compose up -d timescaledb
+    echo "✓ Metrics deleted. izone creates the tables again when it reconnects."
 
 # Stop the web UI (keeps your web password)
 down:
@@ -76,20 +130,28 @@ build:
 test:
     cargo test
 
-# Remove EVERYTHING: container, image, data volume (web password + key), .env, local web data, build output
+# Remove containers, image, volumes (Settings password + key), local web data, build output. Keeps the metrics.
 clean:
     #!/usr/bin/env bash
     set -euo pipefail
+    dir=$(grep -s '^IZONE_DATA_DIR=' .env | cut -d= -f2- || true); dir="${dir:-./data}"
+    keep_env=no; [[ -n "$(ls -A "$dir/postgres" 2>/dev/null)" ]] && keep_env=yes
     echo "This removes:"
-    echo "  - the izone-web container, its image and the data volume (your web password and its key)"
-    echo "  - .env (controller address and port)"
+    echo "  - the containers, the izone image and the volumes (your Settings password and its key, Grafana's users)"
+    if [[ $keep_env == yes ]]; then
+      echo "  - (not .env: it holds the passwords for the metrics database in $dir/postgres, which is kept)"
+    else
+      echo "  - .env (controller address, port and database passwords)"
+    fi
     echo "  - anything 'izone web' stored on this computer outside Docker (service, password, key)"
     echo "  - the build output (target/)"
-    echo "It keeps the source code."
+    echo "It keeps the source code and the metrics history (just delete-metrics removes that)."
     read -rp "Continue? [y/N] " ok
     [[ "$ok" =~ ^[Yy]([Ee][Ss])?$ ]] || { echo "Cancelled. Nothing was removed."; exit 0; }
-    docker compose down -v --rmi local --remove-orphans || true
-    rm -f .env && echo "✓ removed .env"
+    # Removing containers doesn't need the real passwords; stand-ins let Compose run even without them.
+    IZONE_IP=- POSTGRES_PASSWORD=- GRAFANA_DB_PASSWORD=- GRAFANA_ADMIN_PASSWORD=- \
+      docker compose down -v --rmi local --remove-orphans || true
+    if [[ $keep_env == no ]]; then rm -f .env && echo "✓ removed .env"; fi
     if [[ -x target/release/izone ]]; then bin=target/release/izone
     elif [[ -x target/debug/izone ]]; then bin=target/debug/izone
     else bin=""; fi
@@ -97,20 +159,198 @@ clean:
     cargo clean && echo "✓ removed target/"
     echo "✓ Clean."
 
-# Same as clean
-uninstall: clean
+# Where: ~/.cargo/bin (cargo install) or ~/.local/bin if on PATH, else /usr/local/bin (asks before sudo).
+# Build and install the izone command (or into a folder: just install ~/bin)
+install dest="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    on_path() { case ":$PATH:" in *":$1:"*) return 0 ;; esac; return 1; }
+    cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+    local_bin="$HOME/.local/bin"
+    if [[ -n "{{dest}}" ]]; then target="{{dest}}"
+    elif command -v cargo >/dev/null && on_path "$cargo_bin"; then target=cargo
+    elif on_path "$local_bin"; then target="$local_bin"
+    else target=/usr/local/bin
+    fi
+    if [[ $target == cargo ]]; then
+      echo "Installing with cargo install (to $cargo_bin; the first build takes a few minutes)…"
+      cargo install --path . --locked --force --quiet
+      installed="$cargo_bin/izone"
+    else
+      echo "Building (release; the first build takes a few minutes)…"
+      cargo build --release --locked --quiet
+      mkdir -p "$target" 2>/dev/null || true
+      if [[ -w "$target" ]]; then
+        install -m 755 target/release/izone "$target/izone"
+      else
+        echo "$target needs administrator rights (neither $cargo_bin nor $local_bin is on your PATH)."
+        read -rp "Install to $target with sudo? [y/N] " ok
+        if ! [[ "$ok" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+          echo "Cancelled. Or add $local_bin to your PATH and run 'just install' again (no sudo needed)."
+          exit 1
+        fi
+        sudo install -m 755 target/release/izone "$target/izone"
+      fi
+      installed="$target/izone"
+    fi
+    echo "✓ Installed $installed ($("$installed" --version))"
+    first=$(command -v izone || true)
+    if [[ -z "$first" ]]; then
+      echo "Note: $(dirname "$installed") isn't on your PATH, so 'izone' won't be found. Add it to your PATH."
+    elif [[ "$(realpath "$first")" != "$(realpath "$installed")" ]]; then
+      echo "Note: another izone comes first on your PATH: $first ($("$first" --version 2>/dev/null || echo "unknown version"))."
+      echo "      Remove it, or put $(dirname "$installed") earlier in your PATH. ('just uninstall' removes every copy.)"
+    fi
+
+# Removes: containers, images, volumes, the systemd service, ~/.config/izone (settings, Settings password),
+# caches, build output and every installed izone command. Keeps data/ (metrics, backups), and .env while
+# metrics exist (it holds their passwords).
+# Remove everything izone installed, except the metrics
+uninstall:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    data=$(grep -s '^IZONE_DATA_DIR=' .env | cut -d= -f2- || true); data="${data:-./data}"
+    keep_env=no; [[ -n "$(ls -A "$data/postgres" 2>/dev/null)" ]] && keep_env=yes
+    if [[ "$(uname)" == Darwin ]]; then
+      cfg="$HOME/Library/Application Support/izone"; share="$cfg"; cache="$HOME/Library/Caches/izone"
+    else
+      cfg="${XDG_CONFIG_HOME:-$HOME/.config}/izone"; share="${XDG_DATA_HOME:-$HOME/.local/share}/izone"; cache="${XDG_CACHE_HOME:-$HOME/.cache}/izone"
+    fi
+    cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+    # Every izone command: those on PATH plus the usual install places.
+    mapfile -t bins < <({ type -aP izone 2>/dev/null || true
+      for d in "$cargo_bin" "$HOME/.local/bin" /usr/local/bin /usr/bin; do [[ -x "$d/izone" ]] && echo "$d/izone"; done
+    } | while read -r b; do realpath "$b"; done | awk '!seen[$0]++')
+    echo "This removes:"
+    echo "  - the izone containers, their images and volumes (Settings password, saved locations, Grafana's users)"
+    echo "  - the izone-web systemd service, if installed"
+    echo "  - settings and caches: $cfg, $cache, $share"
+    echo "  - the build output (target/)"
+    if ((${#bins[@]})); then for b in "${bins[@]}"; do echo "  - the izone command: $b"; done; else echo "  - (no installed izone command found)"; fi
+    [[ $keep_env == no ]] && echo "  - .env"
+    echo "It keeps: $data/ (metrics and backups)$([[ $keep_env == yes ]] && echo ", .env (the metrics' passwords)"), and the source code."
+    read -rp "Continue? [y/N] " ok
+    [[ "$ok" =~ ^[Yy]([Ee][Ss])?$ ]] || { echo "Cancelled. Nothing was removed."; exit 0; }
+
+    # 1. Containers, images (built and downloaded), volumes. The metrics in $data/ are a folder, not a volume.
+    IZONE_IP=- POSTGRES_PASSWORD=- GRAFANA_DB_PASSWORD=- GRAFANA_ADMIN_PASSWORD=- \
+      docker compose down -v --rmi all --remove-orphans 2>/dev/null && echo "✓ removed containers, images and volumes" || true
+    # 2. The service, Settings password and key, while an izone command still exists to do it.
+    for b in "${bins[@]}" target/release/izone target/debug/izone; do
+      if [[ -x "$b" ]] && "$b" web uninstall -y >/dev/null 2>&1; then echo "✓ removed the web service and Settings password"; break; fi
+    done
+    # 3. Settings and caches. Unsent metrics waiting in the spool are kept.
+    for d in "$cfg" "$cache"; do
+      [[ "$d" == */izone && -e "$d" ]] && rm -rf "$d" && echo "✓ removed $d"
+    done
+    if [[ "$share" != "$cfg" && "$share" == */izone && -e "$share" ]]; then
+      if [[ -n "$(ls -A "$share/metrics-spool" 2>/dev/null)" ]]; then
+        find "$share" -mindepth 1 -maxdepth 1 ! -name metrics-spool -exec rm -rf {} + && echo "✓ removed $share (kept unsent metrics in $share/metrics-spool)"
+      else
+        rm -rf "$share" && echo "✓ removed $share"
+      fi
+    fi
+    # 4. The izone commands.
+    for b in "${bins[@]}"; do
+      dir=$(dirname "$b")
+      if [[ "$dir" == "$(realpath -m "$cargo_bin")" ]] && command -v cargo >/dev/null && cargo install --list | grep -q '^izone '; then
+        cargo uninstall izone --quiet && echo "✓ removed $b (cargo uninstall)"
+      elif [[ "$dir" == /usr/bin ]] && command -v dpkg >/dev/null && dpkg -S "$b" >/dev/null 2>&1; then
+        echo "  kept $b: it belongs to a system package (remove it with your package manager)"
+      elif [[ -w "$dir" ]]; then
+        rm -f "$b" && echo "✓ removed $b"
+      else
+        read -rp "Remove $b with sudo? [y/N] " ok
+        if [[ "$ok" =~ ^[Yy]([Ee][Ss])?$ ]]; then sudo rm -f "$b" && echo "✓ removed $b"; else echo "  kept $b"; fi
+      fi
+    done
+    # 5. Build output and .env.
+    if command -v cargo >/dev/null; then cargo clean --quiet 2>/dev/null && echo "✓ removed target/" || true; fi
+    if [[ $keep_env == no ]]; then rm -f .env && echo "✓ removed .env"; fi
+    echo "✓ Uninstalled. Kept: $data/$([[ $keep_env == yes ]] && echo " and .env")."
 
 # --- helpers ---------------------------------------------------------------
 
 _ensure-env:
     #!/usr/bin/env bash
     set -euo pipefail
-    if ! grep -qs '^IZONE_IP=' .env; then just configure; fi
+    # First run: find the controller on the network and use it without asking (just configure
+    # changes it); ask only if nothing answers.
+    if ! grep -qs '^IZONE_IP=' .env; then
+      found=$(just _discover)
+      if [[ -n "$found" ]]; then
+        touch .env
+        grep -v '^IZONE_IP=' .env > .env.tmp || true; printf 'IZONE_IP=%s\n' "$found" >> .env.tmp; mv .env.tmp .env
+        grep -qs '^IZONE_WEB_PORT=' .env || printf 'IZONE_WEB_PORT=8080\n' >> .env
+        echo "✓ Found your iZone controller at $found (change it with: just configure)"
+      else
+        echo "No iZone controller answered on the network."
+        just configure
+      fi
+    fi
+    # Database and Grafana passwords: created once, kept in .env (gitignored, readable only by you).
+    dir=$(grep -s '^IZONE_DATA_DIR=' .env | cut -d= -f2- || true); dir="${dir:-./data}"
+    if ! grep -qs '^POSTGRES_PASSWORD=' .env && [[ -n "$(ls -A "$dir/postgres" 2>/dev/null)" ]]; then
+      echo "The metrics database in $dir/postgres exists, but POSTGRES_PASSWORD is missing from .env." >&2
+      echo "Put the original password back in .env, or start over with: just delete-metrics" >&2
+      exit 1
+    fi
+    for k in POSTGRES_PASSWORD GRAFANA_DB_PASSWORD GRAFANA_ADMIN_PASSWORD; do
+      if ! grep -qs "^$k=" .env; then
+        printf '%s=%s\n' "$k" "$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')" >> .env
+        echo "✓ created $k in .env"
+        # Show the Grafana login once, after this first start.
+        [[ $k == GRAFANA_ADMIN_PASSWORD ]] && mkdir -p "$dir" && touch "$dir/.grafana-first-login"
+      fi
+    done
+    chmod 600 .env
+    mkdir -p "$dir"
+
+# Find the iZone controller on the network (prints its URL, or nothing). Uses izone if a version
+# with `discover` is available, else the same broadcast in Python.
+_discover:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    for bin in target/release/izone target/debug/izone "$(command -v izone || true)"; do
+      [[ -n "$bin" && -x "$bin" ]] || continue
+      if out=$("$bin" discover --env 2>/dev/null) || [[ -n "$out" ]]; then
+        ip=$(printf '%s\n' "$out" | sed -n 's/^IZONE_IP=//p' | head -1)
+        [[ -n "$ip" ]] && { echo "$ip"; exit 0; }
+      fi
+    done
+    command -v python3 >/dev/null || exit 0
+    python3 -I -c '
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    s.settimeout(2)
+    try:
+        s.sendto(b"IASD", ("255.255.255.255", 12107))
+        reply = s.recvfrom(1024)[0].decode(errors="ignore").split(",")
+        ip = [p[3:] for p in reply if p.startswith("IP_")]
+        if reply[0].startswith("ASPort_") and ip:
+            print("http://" + ip[0])
+    except OSError:
+        pass
+    '
+
+# After the first start: show the Grafana login once.
+_first-login:
+    #!/usr/bin/env bash
+    dir=$(grep -s '^IZONE_DATA_DIR=' .env | cut -d= -f2- || true); dir="${dir:-./data}"
+    [[ -f "$dir/.grafana-first-login" ]] || exit 0
+    gport=$(grep -s '^GRAFANA_PORT=' .env | cut -d= -f2- || true)
+    pw=$(grep -s '^GRAFANA_ADMIN_PASSWORD=' .env | cut -d= -f2- || true)
+    echo "✓ Grafana: http://localhost:${gport:-3000}  user: admin  password: $pw"
+    echo "  (saved in .env as GRAFANA_ADMIN_PASSWORD; shown only this once; 'just grafana' shows where it is)"
+    rm -f "$dir/.grafana-first-login"
 
 _url:
     #!/usr/bin/env bash
     port=$(grep -s '^IZONE_WEB_PORT=' .env | cut -d= -f2- || true)
     echo "Web UI: http://localhost:${port:-8080}"
+    gport=$(grep -s '^GRAFANA_PORT=' .env | cut -d= -f2- || true)
+    echo "Grafana: http://localhost:${gport:-3000}"
 
 _wait:
     #!/usr/bin/env bash

@@ -5,6 +5,50 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.6.0] - 2026-12-05
+
+### Added
+- Metrics: `izone web` records AC system and zone readings, solar readings, weather (with the
+  forecast), every change made, every web request, errors and the automation switch in
+  PostgreSQL/TimescaleDB, for Grafana. Optional (`IZONE_METRICS_URL` / `metrics_url`); the CLI
+  never connects to a database; passwords are never recorded.
+- Writes never hold anything up: a background writer saves batches about once a second; if the
+  database is down, rows wait in a spool (up to 100 MB) and are sent when it's back.
+- With TimescaleDB: time-series tables, compression after 7 days, web request logs kept 90 days.
+- Docker Compose runs TimescaleDB (files in `data/postgres`, set with `IZONE_DATA_DIR`) and
+  Grafana (port 3000, read-only database user, data source set up from the repo).
+- `just`: creates the database passwords in `.env` once; `just grafana`, `just backup-metrics`,
+  `just delete-metrics`.
+- Finding devices automatically: `izone discover` finds the iZone controller (network broadcast)
+  and Fronius inverter (asks each address on the local network for the Solar API version).
+  - With no controller address configured, izone finds it once and saves it to
+    `~/.config/izone/config.toml`.
+  - `izone web` finds the inverter at startup when none is set and uses it if exactly one
+    answers; Settings has "Find on network". `izone solar` searches on its first run too.
+  - The first `just up` finds the controller and creates all passwords without asking anything,
+    and shows the Grafana login once at the end.
+- No built-in addresses: the default controller address (192.168.1.50) and the solar
+  inverter suggestion (192.168.1.60) are gone. Both are found on the network; if the
+  controller can't be found, commands that need it say where to set it, and the web UI starts
+  anyway and shows that message. A config file with other settings but no `izone_ip` gets the
+  found address added at the top, keeping its other settings.
+- `just install`: builds and installs `izone` to `~/.cargo/bin` (`cargo install`) or `~/.local/bin`,
+  whichever is on PATH; otherwise offers `/usr/local/bin` and asks before using sudo. Warns if
+  another `izone` would run first.
+- `just uninstall`: removes everything izone installed (containers, images, volumes, the systemd
+  service, `~/.config/izone`, caches, build output, every installed `izone`, asking before any
+  sudo), and keeps the metrics (`data/`, and `.env` while metrics exist). It used to be the same
+  as `just clean`.
+- Web UI: an Automation master switch on the Climate tab (off by default, saved, recorded; it
+  never affects data gathering). The rules engine comes later; until then nothing acts on it.
+
+### Fixed
+- `just configure` no longer rewrites `.env` from scratch (it would have dropped the database
+  passwords), and `just clean` keeps `.env` while metrics data exists.
+- The Docker build no longer sends `.env` (or `data/`) to the build context.
+- `just clean` removes the containers even when `.env` has no database passwords (Compose
+  needs them in the file, not to remove containers).
+
 ## [1.5.0] - 2026-12-05
 
 ### Changed

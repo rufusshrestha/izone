@@ -1,0 +1,18 @@
+# Grafana's connection to the izone metrics database (read-only user). Loaded on start.
+apiVersion: 1
+datasources:
+  - name: izone
+    uid: izone-metrics
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: timescaledb:5432
+    user: grafana_reader
+    isDefault: true
+    editable: false
+    jsonData:
+      database: izone
+      sslmode: disable
+      timescaledb: true
+      postgresVersion: 1700
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD

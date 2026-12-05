@@ -240,6 +240,11 @@ label.field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); fon
 .wx-note { color: var(--muted); font-size: 13px; margin-bottom: 18px; display: flex; align-items: center; gap: 8px; }
 .wx-note svg { width: 16px; height: 16px; }
 
+/* ---------- Automation master switch ---------- */
+.auto-row { display: flex; align-items: center; gap: 14px; padding: 14px 20px; margin-top: 18px; }
+.auto-row b { display: block; font-weight: 650; }
+.auto-row small { color: var(--muted); font-size: 13px; }
+
 /* ---------- Solar ---------- */
 .solar { padding: 18px 24px; margin-bottom: 18px; display: grid; gap: 14px; }
 .sol-head { display: flex; align-items: center; gap: 12px; }
@@ -520,7 +525,7 @@ const pending = {}; // debounced setpoint changes
 const API_TIMEOUT_MS = 20000;
 /* Only Settings (and the configuration in it) needs the password; it's sent with those
    requests only. */
-const PROTECTED = ["settings", "weather/search", "weather/location", "solar/config", "auth/check", "auth/password"];
+const PROTECTED = ["settings", "weather/search", "weather/location", "solar/config", "solar/discover", "auth/check", "auth/password"];
 async function api(method, path, body, password = settingsPw, quiet = false) {
   if (!quiet) progress(+1);
   const abort = new AbortController();
@@ -613,8 +618,23 @@ function limits() {
    Data loading
    ============================================================ */
 async function loadClimate() {
-  const [system, zones] = await Promise.all([api("GET", "system"), api("GET", "zones")]);
+  const [system, zones] = await Promise.all([api("GET", "system"), api("GET", "zones"), loadAutomation()]);
   state.system = system; state.zones = zones;
+}
+/* The master switch: it never affects data gathering. A failure here never blocks the controls. */
+async function loadAutomation() {
+  try { state.automation = await api("GET", "automation", undefined, undefined, true); } catch (e) {}
+}
+function automationRow() {
+  const a = state.automation;
+  if (!a) return "";
+  const what = !a.enabled ? "Off: izone won't change the aircon on its own."
+    : a.acting ? "On: izone may turn the aircon on or off and adjust zones."
+    : "On, but not acting yet: the automation rules come in a later release.";
+  return `<div class="card auto-row">
+    <label class="switch"><input type="checkbox" data-action="automation" ${a.enabled ? "checked" : ""} aria-label="Automation"><span></span></label>
+    <div><b>Automation ${a.enabled ? "on" : "off"}</b><small>${what}${a.recording ? " Data is recorded either way." : ""}</small></div>
+  </div>`;
 }
 async function loadSchedules() {
   const [schedules] = await Promise.all([api("GET", "schedules"), state.zones ? null : loadClimate()]);
@@ -758,6 +778,7 @@ function renderClimate() {
       </div>
     </div>
   </div>
+  ${automationRow()}
   <div class="section-head"><h2>Zones</h2><span class="sub">${state.zones.filter(z => z.Mode !== 2).length} of ${state.zones.length} open</span></div>
   <div class="zones">${sortedZones(state.zones).map(zoneCard).join("")}</div>`;
 }
@@ -935,15 +956,23 @@ const clockOf = unix => unix ? new Date(unix * 1000).toLocaleTimeString([], { ho
 /* ---------- Solar ---------- */
 const power = w => w == null ? "—" : Math.abs(w) < 1000 ? `${Math.round(Math.abs(w))} W` : `${(Math.abs(w) / 1000).toFixed(1)} kW`;
 const solarForm = (value = "") => `<form class="wx-form" data-sol-form>
-    <input type="text" name="address" value="${esc(value)}" placeholder="${esc((state.solar && state.solar.hint) || "")}" maxlength="200" aria-label="Inverter address" required autocomplete="off" spellcheck="false">
+    <input type="text" name="address" value="${esc(value)}" placeholder="Inverter IP address" maxlength="200" aria-label="Inverter address" required autocomplete="off" spellcheck="false">
     <button class="btn primary" type="submit">Connect</button></form>`;
 
 function solarCard() {
   const p = state.solar;
   if (p === undefined) return "";
   if (!p.configured && !p.error) {
+    const scan = p.scan || {};
+    if (scan.running) {
+      return `<div class="card wx-setup">${icon("sun")}
+        <div class="txt"><b>Looking for your solar inverter…</b><span>Searching your network for a Fronius inverter. This takes a few seconds.</span></div></div>`;
+    }
+    const found = scan.found || [];
+    const text = found.length > 1 ? `Found ${found.length} Fronius inverters (${found.map(esc).join(", ")}). Choose one in Settings.`
+      : `${scan.searched ? "No Fronius inverter answered on your network. " : ""}Set your inverter's address in Settings to see live solar production.`;
     return `<div class="card wx-setup">${icon("sun")}
-      <div class="txt"><b>Solar not configured</b><span>Set your Fronius inverter's address${p.hint ? ` (e.g. <b style="display:inline">${esc(p.hint)}</b>)` : ""} in Settings to see live solar production.</span></div>
+      <div class="txt"><b>Solar not configured</b><span>${text}</span></div>
       <button class="btn" data-action="go-settings">${icon("gear")}Set up in Settings</button></div>`;
   }
   const r = p.reading;
@@ -1189,13 +1218,19 @@ function weatherSettings() {
     <div class="set-row set-block">${ctl}</div></div>`;
 }
 
+function solarFoundList(found) {
+  return `<div class="hint">Found on your network. Pick one:</div>` + found.map(ip => `<button type="button" data-action="sol-use" data-ip="${esc(ip)}">${icon("sun")}<span>${esc(ip)}</span></button>`).join("");
+}
+
 function solarSettings() {
   const p = state.solar || {};
   const now = p.address ? esc(p.address) : "Not configured";
   const status = p.reading ? (p.stale ? "Not updating" : "Connected") : p.error ? esc(p.error) : "";
   const ctl = p.locked_by
     ? `<div class="muted">Set in ${esc(p.locked_by)}; change it there.</div>`
-    : `<div class="muted">Your Fronius inverter's address on the local network${p.hint ? `, e.g. ${esc(p.hint)}` : ""}. It's checked before it's saved; the inverter's Solar API must be on.</div>${solarForm(p.address || "")}`;
+    : `<div class="muted">Your Fronius inverter's address on the local network (or use Find on network). It's checked before it's saved; the inverter's Solar API must be on.</div>${solarForm(p.address || "")}
+       <div class="wx-pick" data-sol-found>${(p.scan && p.scan.found && p.scan.found.length > 1) ? solarFoundList(p.scan.found) : ""}</div>
+       <button class="btn sm" style="margin-top:10px" data-action="sol-find">${icon("refresh")}Find on network</button>`;
   return `<div class="card set-section"><h3>Solar inverter</h3>
     <div class="set-row"><div class="lbl"><b>${now}</b>${status ? `<small>${status}</small>` : ""}</div>
       <div class="set-ctl">${p.configured && !p.locked_by ? `<button class="btn sm ghost" data-action="sol-forget">Forget</button>` : ""}</div></div>
@@ -1419,6 +1454,20 @@ document.addEventListener("click", async e => {
   const s = state.system;
   if (a === "modal-close") return closeModal();
   if (a === "go-settings") { closeModal(); showTab("settings"); window.scrollTo({ top: 0 }); return; }
+  if (a === "sol-find") {
+    t.disabled = true; t.lastChild.textContent = "Searching…";
+    let r;
+    try { r = await api("POST", "solar/discover", {}); }
+    catch (ex) { if (!(ex instanceof AuthRequired)) toast(ex.message, false); }
+    finally { if (t.isConnected) { t.disabled = false; t.lastChild.textContent = "Find on network"; } }
+    if (!r) return;
+    const box = document.querySelector("[data-sol-found]"), input = document.querySelector("[data-sol-form] input[name=address]");
+    if (!r.found.length) { toast("No Fronius inverter answered on your network", false); return; }
+    if (r.found.length === 1) { if (input) input.value = r.found[0]; toast(`Found an inverter at ${r.found[0]}: press Connect to use it`); }
+    if (box) box.innerHTML = r.found.length > 1 ? solarFoundList(r.found) : "";
+    return;
+  }
+  if (a === "sol-use") return saveSolar({ address: t.dataset.ip }, "Connected to the inverter");
   if (a === "sol-forget") return saveSolar({ clear: true }, "Inverter forgotten");
   if (a === "wx-pick") {
     const c = wxMatches[+t.dataset.i];
@@ -1504,6 +1553,14 @@ document.addEventListener("change", async e => {
     const r = await run(() => api("POST", "schedules/" + idx, { enabled: t.checked }), `${sc.Name || "Schedule " + idx} ${t.checked ? "enabled" : "disabled"}`);
     if (r) Object.assign(sc, r);
     render();
+  }
+  if (a === "automation") {
+    const on = t.checked;
+    t.disabled = true;
+    const r = await run(() => api("POST", "automation", { enabled: on }), `Automation turned ${on ? "on" : "off"}`);
+    if (r) state.automation = r;
+    render();
+    return;
   }
   if (a === "set-bool" || a === "set-select") {
     const it = findSetting(t.dataset.key);

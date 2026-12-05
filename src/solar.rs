@@ -6,7 +6,7 @@
 // Inverter address, in order:
 //   1. IZONE_SOLAR_IP env var, or `solar_ip` in config.toml (locks it in the web UI).
 //   2. An address saved from the web UI (tested before it's saved).
-// Nothing is contacted until an address is set; ADDRESS_HINT is only shown as a suggestion.
+// With no address set, `izone web` and `izone solar` look for the inverter on the network.
 
 use std::fs;
 use std::path::PathBuf;
@@ -17,8 +17,6 @@ use serde_json::Value;
 
 use crate::constants;
 
-/// The `solar` tool's default inverter address, offered as a hint when none is set.
-pub const ADDRESS_HINT: &str = "192.168.1.60";
 const POWER_FLOW_PATH: &str = "/solar_api/v1/GetPowerFlowRealtimeData.fcgi";
 
 /// One reading. Powers in W, energy in Wh; None where the inverter doesn't report it
@@ -62,7 +60,7 @@ struct Saved {
     address: String,
 }
 
-/// The inverter's base URL ("http://192.168.1.60"), or None if not configured.
+/// The inverter's base URL ("http://192.168.1.50"), or None if not configured.
 /// Err if the configured value is invalid.
 pub fn address() -> Result<Option<String>, String> {
     if let Some((raw, from)) = setting() {
@@ -74,15 +72,15 @@ pub fn address() -> Result<Option<String>, String> {
     normalise(&saved.address).map(Some)
 }
 
-/// Accept "192.168.1.60", "fronius.local", "http://192.168.1.60:8080" (with or without a
+/// Accept "192.168.1.50", "fronius.local", "http://192.168.1.50:8080" (with or without a
 /// trailing slash). Only a host and optional port: no path, query, or user name.
 pub fn normalise(raw: &str) -> Result<String, String> {
     let raw = raw.trim();
     if raw.is_empty() {
-        return Err("enter the inverter's address, e.g. ".to_string() + ADDRESS_HINT);
+        return Err("enter the inverter's address (its IP address or host name)".to_string());
     }
     let with_scheme = if raw.contains("://") { raw.to_string() } else { format!("http://{}", raw) };
-    let bad = || format!("{:?} isn't an inverter address; use e.g. {}", raw, ADDRESS_HINT);
+    let bad = || format!("{:?} isn't an inverter address; use its IP address or host name", raw);
     let url = reqwest::Url::parse(&with_scheme).map_err(|_| bad())?;
     let ok = matches!(url.scheme(), "http" | "https")
         && url.host_str().map_or(false, |h| !h.is_empty())
@@ -110,7 +108,7 @@ pub fn client() -> Client {
         .unwrap_or_else(|_| Client::new())
 }
 
-/// Read the inverter at `base` ("http://192.168.1.60").
+/// Read the inverter at `base` ("http://192.168.1.50").
 pub fn read(client: &Client, base: &str) -> Result<Reading, String> {
     let url = format!("{}{}", base, POWER_FLOW_PATH);
     let host = base.split("://").nth(1).unwrap_or(base);
@@ -253,23 +251,57 @@ fn fail(e: &str) -> ! {
     std::process::exit(1);
 }
 
-/// `izone solar [--watch N]`. Not configured: asks in a terminal (offering the hint as the
-/// default answer), otherwise says how to set it.
+/// The iZone controller's address, to know which network to search for the inverter (None:
+/// search this computer's network).
+pub fn controller_ip() -> Option<std::net::Ipv4Addr> {
+    let url = crate::constants::controller().ok()?;
+    let host = url.split("://").nth(1).unwrap_or(url).split(['/', ':']).next()?;
+    host.parse().ok()
+}
+
+/// `izone solar [--watch N]`. Not configured: looks for the inverter on the network and uses it
+/// if exactly one answers; otherwise asks in a terminal (suggesting what was found), or says
+/// how to set it.
 pub fn show(watch: Option<u64>) {
     use colored::Colorize;
     use std::io::IsTerminal;
+    let configured = address();
+    let mut suggestion: Option<String> = None;
+    if matches!(configured, Ok(None)) && locked_by().is_none() {
+        eprintln!("Solar not configured. Looking for a Fronius inverter on your network…");
+        match crate::discover::find_fronius(controller_ip()) {
+            Ok(found) if found.len() == 1 => {
+                cli_set_address(&found[0].to_string());
+                println!();
+            }
+            Ok(found) if !found.is_empty() => {
+                let list: Vec<String> = found.iter().map(|ip| ip.to_string()).collect();
+                eprintln!("Found more than one: {}", list.join(", "));
+                suggestion = Some(list[0].clone());
+            }
+            Ok(_) => eprintln!("None answered (is the inverter's Solar API turned on?)."),
+            Err(e) => eprintln!("Couldn't search: {}", e),
+        }
+    }
     let base = match address() {
         Ok(Some(a)) => a,
         Ok(None) if std::io::stdin().is_terminal() => {
-            println!("Solar not configured. Enter your Fronius inverter's address.");
-            let a = crate::weather::prompt(&format!("Inverter address [{}]: ", ADDRESS_HINT));
-            let a = if a.is_empty() { ADDRESS_HINT.to_string() } else { a };
+            println!("Enter your Fronius inverter's address.");
+            let a = match &suggestion {
+                Some(s) => crate::weather::prompt(&format!("Inverter address [{}]: ", s)),
+                None => crate::weather::prompt("Inverter address: "),
+            };
+            let a = match (a.is_empty(), suggestion) {
+                (false, _) => a,
+                (true, Some(s)) => s,
+                (true, None) => fail("no address entered"),
+            };
             cli_set_address(&a);
             println!();
             address().ok().flatten().unwrap_or_else(|| fail("the address wasn't saved"))
         }
         Ok(None) => {
-            println!("Solar not configured. Set it with: izone solar set-address {}", ADDRESS_HINT);
+            println!("Solar not configured. Set it with: izone solar set-address <inverter address> (izone discover finds it)");
             std::process::exit(1);
         }
         Err(e) => fail(&e),

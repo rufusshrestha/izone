@@ -67,9 +67,11 @@ Thumbs.db
 .Trashes
 ehthumbs.db
 
-# Docker: local settings and any bind-mounted data (encrypted web password + its key)
+# Docker: local settings and secrets, and the data folder (metrics database, backups). The
+# folder itself is kept (data/.gitkeep) so the default path exists; its contents never are.
 .env
-data/
+/data/*
+!/data/.gitkeep
 
 # Claude Code local settings (per-user)
 .claude/settings.local.json

@@ -5,8 +5,6 @@ use std::fs;
 use std::path::PathBuf;
 use serde::Deserialize;
 
-// Default IP address (fallback if no config file exists)
-pub const DEFAULT_IZONE_IP: &str = "http://192.168.1.50";
 pub const QUERY_URL_SUFFIX: &str = "/iZoneRequestV2";
 pub const COMMAND_URL_SUFFIX: &str = "/iZoneCommandV2";
 
@@ -16,8 +14,10 @@ pub struct Config {
     pub izone_ip: Option<String>,
     /// "auto" (default), "off", "<lat>,<lon>" or a place name. See weather.rs.
     pub weather_location: Option<String>,
-    /// Fronius inverter address, e.g. "192.168.1.60". See solar.rs.
+    /// Fronius inverter address. See solar.rs.
     pub solar_ip: Option<String>,
+    /// PostgreSQL/TimescaleDB connection for `izone web` metrics. See metrics.rs.
+    pub metrics_url: Option<String>,
 }
 
 /// Config file locations, in priority order.
@@ -33,6 +33,17 @@ fn config_paths() -> Vec<PathBuf> {
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// The metrics database URL: IZONE_METRICS_URL, else `metrics_url` in the config file in use.
+/// None = metrics off. Only `izone web` uses it; the CLI never connects to a database.
+pub fn metrics_url_setting() -> Option<String> {
+    if let Ok(v) = std::env::var("IZONE_METRICS_URL") {
+        return (!v.trim().is_empty()).then(|| v.trim().to_string());
+    }
+    let path = config_paths().into_iter().find(|p| p.exists())?;
+    let v = toml::from_str::<Config>(&fs::read_to_string(&path).ok()?).ok()?.metrics_url?;
+    (!v.trim().is_empty()).then(|| v.trim().to_string())
 }
 
 /// The solar inverter address and where it's set: IZONE_SOLAR_IP, else `solar_ip` in the
@@ -58,35 +69,65 @@ pub fn weather_location_setting() -> Option<(String, String)> {
     Some((v, path.display().to_string()))
 }
 
-// Load configuration from file
-pub fn load_config() -> String {
-    // 0. IZONE_IP environment variable (e.g. for Docker); takes priority over config files.
+/// What to tell someone when no controller address is known.
+const NO_CONTROLLER: &str = "No iZone controller was found on your network. Set its address with \
+izone_ip = \"http://<controller address>\" in ~/.config/izone/config.toml, or the IZONE_IP environment variable \
+(izone discover looks for it).";
+
+/// The controller's URL: IZONE_IP, else `izone_ip` in the config file in use, else found on the
+/// network (and saved, so later runs read the file). There is no built-in default address.
+/// An invalid IZONE_IP or config file stops the program: guessing could reach the wrong device.
+fn resolve_controller() -> Result<String, String> {
     if let Ok(raw) = std::env::var("IZONE_IP") {
-        return normalise_ip(&raw).unwrap_or_else(|| {
+        return Ok(normalise_ip(&raw).unwrap_or_else(|| {
             eprintln!("Error: invalid IZONE_IP environment variable: {:?}", raw);
-            eprintln!("Expected e.g.: IZONE_IP=http://192.168.1.50");
+            eprintln!("Expected e.g.: IZONE_IP=http://<controller address>");
             std::process::exit(1);
-        });
+        }));
     }
-    // Use the first config file found. If it exists but is broken, fail loudly rather than
-    // silently falling back to the default IP (which could be someone else's device).
-    for path in config_paths() {
-        if !path.exists() {
-            continue;
-        }
+    let existing = config_paths().into_iter().find(|p| p.exists());
+    if let Some(path) = &existing {
         let fail = |msg: String| -> ! {
             eprintln!("Error: invalid config file {}: {}", path.display(), msg);
-            eprintln!("Expected e.g.: izone_ip = \"http://192.168.1.50\"");
+            eprintln!("Expected e.g.: izone_ip = \"http://<controller address>\"");
             std::process::exit(1);
         };
-        let contents = fs::read_to_string(&path).unwrap_or_else(|e| fail(e.to_string()));
+        let contents = fs::read_to_string(path).unwrap_or_else(|e| fail(e.to_string()));
         let config = toml::from_str::<Config>(&contents).unwrap_or_else(|e| fail(e.to_string()));
-        let ip = config.izone_ip.unwrap_or_else(|| fail("missing 'izone_ip' setting".to_string()));
-        return normalise_ip(&ip).unwrap_or_else(|| fail(format!("'izone_ip' is empty or invalid: {:?}", ip)));
+        if let Some(ip) = config.izone_ip {
+            return Ok(normalise_ip(&ip).unwrap_or_else(|| fail(format!("'izone_ip' is empty or invalid: {:?}", ip))));
+        }
+        // A config file with other settings but no izone_ip: find the controller and add it.
     }
+    discover_and_save(existing).ok_or_else(|| NO_CONTROLLER.to_string())
+}
 
-    // No config file: use default
-    DEFAULT_IZONE_IP.to_string()
+/// Find the controller with a network broadcast and save it: added to the top of the config
+/// file in use (keeping its other settings), or a new ~/.config/izone/config.toml.
+fn discover_and_save(existing: Option<PathBuf>) -> Option<String> {
+    let found = crate::discover::discover(std::time::Duration::from_secs(2)).ok()?.into_iter().next()?;
+    let url = found.url();
+    let line = format!("# Found on the network by izone. Change it if your controller moves.\nizone_ip = \"{}\"\n", url);
+    let target = existing.or_else(|| dirs::config_dir().map(|p| p.join("izone").join("config.toml")));
+    if let Some(path) = target {
+        let old = fs::read_to_string(&path).unwrap_or_default();
+        let text = if old.is_empty() { line } else { format!("{}\n{}", line, old) };
+        let saved = path.parent().map_or(Ok(()), fs::create_dir_all).and_then(|_| fs::write(&path, text));
+        match saved {
+            Ok(()) => eprintln!("Found your iZone controller at {} and saved it to {}.", url, path.display()),
+            Err(e) => eprintln!("Found your iZone controller at {} (couldn't save it to {}: {}).", url, path.display(), e),
+        }
+    }
+    Some(url)
+}
+
+lazy_static::lazy_static! {
+    static ref CONTROLLER: Result<String, String> = resolve_controller();
+}
+
+/// The controller's URL (worked out once per run), or why there isn't one.
+pub fn controller() -> Result<&'static str, String> {
+    CONTROLLER.as_deref().map_err(|e| e.clone())
 }
 
 /// Accept "192.168.1.50", "http://192.168.1.50" or "http://192.168.1.50/":
@@ -105,10 +146,6 @@ fn normalise_ip(raw: &str) -> Option<String> {
     }
 }
 
-// Lazy static to hold the loaded IP address
-lazy_static::lazy_static! {
-    pub static ref IZONE_IP: String = load_config();
-}
 
 // Define zones and their corresponding API indices.
 lazy_static::lazy_static! {

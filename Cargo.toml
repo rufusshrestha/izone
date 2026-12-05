@@ -1,7 +1,7 @@
 # izone/Cargo.toml
 [package]
 name = "izone"
-version = "1.5.0"
+version = "1.6.0"
 edition = "2024"
 authors = ["Rufus Shrestha"]
 license = "MIT"
@@ -23,6 +23,7 @@ stringcase = "0.4.0"
 tiny_http = "0.12"
 argon2 = "0.5"
 aes-gcm = "0.10"
+postgres = "0.19"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 keyring = { version = "3", features = ["apple-native", "windows-native"] }

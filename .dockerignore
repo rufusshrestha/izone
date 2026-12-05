@@ -4,3 +4,7 @@ target
 *.md
 vendor
 contrib
+# Local settings/secrets and the metrics database (owned by the database's user) never go
+# into the image build.
+.env
+data

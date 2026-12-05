@@ -6,19 +6,19 @@ use serde_json::Value;
 
 // Import the necessary constants and the global VERBOSE flag
 // Note: VERBOSE is a static mut, so we access it via constants::VERBOSE
-use crate::constants::{IZONE_IP, QUERY_URL_SUFFIX, COMMAND_URL_SUFFIX, VERBOSE};
+use crate::constants::{controller, QUERY_URL_SUFFIX, COMMAND_URL_SUFFIX, VERBOSE};
 use colored::Colorize; // Re-added Colorize for error messages in this module
 use std::process::exit; // Re-added exit for immediate termination on API errors
 
 /// Makes a POST request to the iZone API query endpoint.
 ///
-/// Constructs the full URL using IZONE_IP and QUERY_URL_SUFFIX.
+/// Constructs the full URL from the controller address and QUERY_URL_SUFFIX.
 /// Includes JSON payload and sets Content-Type header.
 /// Prints verbose output if the global VERBOSE flag is true.
 /// Returns a `Result` to allow caller to handle errors gracefully.
 pub fn make_query_request(client: &Client, payload: Value) -> Result<Value, String> {
-    // Construct the full QUERY_URL using IZONE_IP and QUERY_URL_SUFFIX
-    let query_url = format!("{}{}", &**IZONE_IP, QUERY_URL_SUFFIX);
+    let base = controller()?;
+    let query_url = format!("{}{}", base, QUERY_URL_SUFFIX);
 
     // Create headers
     let mut headers = HeaderMap::new();
@@ -34,7 +34,7 @@ pub fn make_query_request(client: &Client, payload: Value) -> Result<Value, Stri
     match response {
         Ok(res) => {
             let status = res.status();
-            let text = res.text().map_err(|e| format!("Failed to read response from iZone controller at {}: {}", &**IZONE_IP, e))?;
+            let text = res.text().map_err(|e| format!("Failed to read response from iZone controller at {}: {}", base, e))?;
             // The controller replies with a bare "{ERROR}" (not JSON) when it rejects a request,
             // e.g. an index that doesn't exist on this system.
             if text.trim().eq_ignore_ascii_case("{error}") {
@@ -48,7 +48,7 @@ pub fn make_query_request(client: &Client, payload: Value) -> Result<Value, Stri
                     "Unexpected response from iZone controller at {}.\n\
                     Ensure your configuration has the correct iZone IP and the controller is reachable in your network.\n\
                     Error details: {}",
-                    &**IZONE_IP, e
+                    base, e
                 )
             })?;
 
@@ -70,14 +70,14 @@ pub fn make_query_request(client: &Client, payload: Value) -> Result<Value, Stri
             "Failed to connect to iZone controller at {}.\n\
             Ensure the IP address is correct and the controller is reachable in your network.\n\
             Error details: {}",
-            &**IZONE_IP, e
+            base, e
         ) }),
     }
 }
 
 /// Makes a POST request to the iZone API command endpoint.
 ///
-/// Constructs the full URL using IZONE_IP and COMMAND_URL_SUFFIX.
+/// Constructs the full URL from the controller address and COMMAND_URL_SUFFIX.
 /// Includes JSON payload and sets Content-Type header.
 /// Prints verbose output if the global VERBOSE flag is true.
 /// Returns `Result<(), String>` as command responses are often non-JSON or empty.
@@ -95,7 +95,8 @@ pub fn make_command_request(client: &Client, payload: Value) -> Result<(), Strin
 /// Send a command to the controller and return an error instead of exiting.
 /// Used by the web server, which must keep running when a command is rejected.
 pub fn try_command_request(client: &Client, payload: Value) -> Result<(), String> {
-    let command_url = format!("{}{}", &**IZONE_IP, COMMAND_URL_SUFFIX);
+    let base = controller()?;
+    let command_url = format!("{}{}", base, COMMAND_URL_SUFFIX);
 
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
@@ -110,7 +111,7 @@ pub fn try_command_request(client: &Client, payload: Value) -> Result<(), String
                 "Failed to connect to iZone controller at {}.\n\
                 Ensure the IP address is correct and the controller is reachable in your network.\n\
                 Error details: {}",
-                &**IZONE_IP, e
+                base, e
             )
         })?;
 
@@ -121,7 +122,7 @@ pub fn try_command_request(client: &Client, payload: Value) -> Result<(), String
             "Unexpected response from iZone controller at {}.\n\
             Ensure your configuration has the correct iZone IP and the controller is reachable in your network.\n\
             Error details: {}",
-            &**IZONE_IP, e
+            base, e
         )
     })?;
 

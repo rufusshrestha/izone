@@ -17,7 +17,10 @@ use serde_json::{json, Map, Value};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::api::{build_client, make_query_request, try_command_request};
-use crate::constants::IZONE_IP;
+use crate::automation;
+use crate::constants;
+use crate::metrics::{self, Table};
+use crate::metrics_row;
 use crate::solar;
 use crate::weather;
 use crate::web_auth;
@@ -40,6 +43,8 @@ struct Ctx {
     solar: Mutex<Option<(Instant, String, Value)>>, // (when, inverter address, reading payload)
     solar_fetch: Mutex<()>,                         // one inverter request at a time
     solar_client: Client,
+    solar_scan: Mutex<SolarScan>, // looking for the inverter on the network
+    solar_scanning: Mutex<()>,    // one search at a time
     last_activity: Mutex<Instant>,
     port: u16,
     loopback: bool,
@@ -254,6 +259,7 @@ fn is_protected(method: &Method, path: &str) -> bool {
             | (Method::Post, "/api/weather/search")
             | (Method::Post, "/api/weather/location")
             | (Method::Post, "/api/solar/config")
+            | (Method::Post, "/api/solar/discover")
     )
 }
 
@@ -268,6 +274,13 @@ fn device_err(msg: impl Into<String>) -> (u16, String) {
 
 pub fn run(host: &str, port: u16) {
     let auth = Auth::load();
+    let metrics_note = match constants::metrics_url_setting() {
+        None => "off (set IZONE_METRICS_URL to record)".to_string(),
+        Some(url) => match metrics::start(&url) {
+            Ok(target) => format!("recording to {}", target),
+            Err(e) => format!("{}", format!("off: {}", e).red()),
+        },
+    };
     let addr = format!("{}:{}", host, port);
     let server = match Server::http(&addr) {
         Ok(s) => Arc::new(s),
@@ -280,7 +293,10 @@ pub fn run(host: &str, port: u16) {
     let loopback = matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]");
     let shown_host = if host == "127.0.0.1" { "localhost" } else { host };
     println!("iZone web UI running at {}", format!("http://{}:{}/", shown_host, port).green().bold());
-    println!("Controller: {}", &**IZONE_IP);
+    match constants::controller() {
+        Ok(url) => println!("Controller: {}", url),
+        Err(e) => println!("{}", format!("Controller: not found. {}", e).red()),
+    }
     match &auth.credential {
         Credential::Unset => println!("Settings password: {} (you'll choose one the first time you open Settings)", "not set yet".yellow()),
         Credential::Custom(_) => println!("Settings password: set, stored in {}", web_auth::storage_description()),
@@ -301,6 +317,15 @@ pub fn run(host: &str, port: u16) {
                 .yellow()
         );
     }
+    println!("Metrics: {}", metrics_note);
+    println!(
+        "Automation: {}",
+        match (automation::enabled(), automation::ACTING) {
+            (true, true) => "on".to_string(),
+            (true, false) => "on (not acting yet: the rules engine comes in a later release)".to_string(),
+            (false, _) => "off".to_string(),
+        }
+    );
     println!("Press Ctrl+C to stop.");
 
     let ctx = Arc::new(Ctx {
@@ -313,10 +338,28 @@ pub fn run(host: &str, port: u16) {
         solar: Mutex::new(None),
         solar_fetch: Mutex::new(()),
         solar_client: solar::client(),
+        solar_scan: Mutex::new(SolarScan::default()),
+        solar_scanning: Mutex::new(()),
         last_activity: Mutex::new(Instant::now() - WARN_ACTIVE_FOR),
         port,
         loopback,
     });
+    // No inverter set: look for one on the controller's network, and use it if exactly one answers.
+    if matches!(solar::address(), Ok(None)) && solar::locked_by().is_none() {
+        let ctx = Arc::clone(&ctx);
+        thread::spawn(move || {
+            if let Ok(found) = scan_for_inverters(&ctx) {
+                if let [ip] = found.as_slice() {
+                    match solar::connect(&ctx.solar_client, &ip.to_string()) {
+                        Ok(_) => println!("{} found a Fronius inverter at {} and saved it", "✓".green(), ip),
+                        Err(e) => eprintln!("{} found a Fronius inverter at {} but couldn't use it: {}", "✗".red(), ip, e),
+                    }
+                } else if found.len() > 1 {
+                    println!("Found {} Fronius inverters; choose one in Settings", found.len());
+                }
+            }
+        });
+    }
     // Background warning sampler: only while someone is using the UI.
     {
         let ctx = Arc::clone(&ctx);
@@ -356,7 +399,60 @@ fn hdr(name: &str, value: &str) -> Header {
     Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("valid header")
 }
 
+// ----------------------------------------------------------------------------
+// Metrics for each request: every response is recorded here, in one place. Each worker thread
+// handles one request at a time, so the request being answered is kept per thread.
+// ----------------------------------------------------------------------------
+
+struct Current {
+    method: String,
+    path: String,
+    body: Value,
+    started: Instant,
+}
+
+thread_local! {
+    static CURRENT: std::cell::RefCell<Option<Current>> = const { std::cell::RefCell::new(None) };
+}
+
+fn begin_request(method: &Method, path: &str) {
+    CURRENT.with(|c| *c.borrow_mut() = Some(Current { method: method.to_string(), path: path.to_string(), body: Value::Null, started: Instant::now() }));
+}
+
+fn note_request_body(body: &Value) {
+    CURRENT.with(|c| {
+        if let Some(cur) = c.borrow_mut().as_mut() {
+            cur.body = body.clone();
+        }
+    });
+}
+
+/// Record the response: the request itself, plus a command for changes (never the password
+/// endpoints) and an error for controller failures.
+fn note_response(status: u16, body: Option<&Value>) {
+    let Some(c) = CURRENT.with(|c| c.borrow_mut().take()) else { return };
+    if !metrics::enabled() {
+        return;
+    }
+    let ms = c.started.elapsed().as_secs_f64() * 1000.0;
+    let path: String = c.path.chars().take(120).collect();
+    metrics::record(Table::HttpRequests, metrics_row! {"method" => c.method, "path" => path, "status" => status, "duration_ms" => ms});
+    let error = body.and_then(|b| b.get("error")).and_then(Value::as_str);
+    if c.method == "POST" && path.starts_with("/api/") && !path.starts_with("/api/auth/") && path != "/api/weather/search" {
+        metrics::record(
+            Table::Commands,
+            metrics_row! {"source" => "web", "path" => path, "request" => c.body, "ok" => (200..300).contains(&status),
+                          "status" => status, "duration_ms" => ms, "error" => error},
+        );
+    }
+    if status == 502 {
+        let message = error.unwrap_or("controller error").lines().next().unwrap_or("");
+        metrics::record(Table::Errors, metrics_row! {"source" => "controller", "message" => message});
+    }
+}
+
 fn respond_json(req: Request, status: u16, body: Value) {
+    note_response(status, Some(&body));
     let resp = Response::from_string(body.to_string())
         .with_status_code(status)
         .with_header(hdr("Content-Type", "application/json; charset=utf-8"))
@@ -366,6 +462,7 @@ fn respond_json(req: Request, status: u16, body: Value) {
 }
 
 fn respond_html(req: Request) {
+    note_response(200, None);
     let resp = Response::from_string(UI_HTML)
         .with_header(hdr("Content-Type", "text/html; charset=utf-8"))
         .with_header(hdr("Cache-Control", "no-store"))
@@ -391,6 +488,7 @@ fn host_allowed(ctx: &Ctx, req: &Request) -> bool {
 }
 
 fn handle(ctx: &Ctx, mut req: Request) {
+    begin_request(req.method(), req.url().split('?').next().unwrap_or("/"));
     if !host_allowed(ctx, &req) {
         return respond_json(req, 403, json!({"ok": false, "error": "Forbidden host"}));
     }
@@ -421,6 +519,7 @@ fn handle(ctx: &Ctx, mut req: Request) {
                 Err(e) => return respond_json(req, 400, json!({"ok": false, "error": format!("Invalid JSON: {}", e)})),
             };
         }
+        note_request_body(&body);
     }
 
     // ---- Settings password (everything else is open) ----
@@ -456,6 +555,26 @@ fn handle(ctx: &Ctx, mut req: Request) {
             };
         }
         (Method::Get, "/api/solar") => return respond_json(req, 200, json!({"ok": true, "data": get_solar(ctx)})),
+        (Method::Get, "/api/automation") => return respond_json(req, 200, json!({"ok": true, "data": automation_state()})),
+        (Method::Post, "/api/automation") => {
+            let Some(on) = body.get("enabled").and_then(Value::as_bool) else {
+                return respond_json(req, 400, json!({"ok": false, "error": "enabled (true or false) is required"}));
+            };
+            return match automation::set(on) {
+                Ok(()) => {
+                    metrics::record(Table::AutomationChanges, metrics_row! {"enabled" => on, "source" => "web"});
+                    println!("{} automation turned {}", "✓".green(), if on { "on" } else { "off" });
+                    respond_json(req, 200, json!({"ok": true, "data": automation_state()}))
+                }
+                Err(e) => respond_json(req, 500, json!({"ok": false, "error": format!("Could not save the automation switch: {}", e)})),
+            };
+        }
+        (Method::Post, "/api/solar/discover") => {
+            return match scan_for_inverters(ctx) {
+                Ok(found) => respond_json(req, 200, json!({"ok": true, "data": {"found": found.iter().map(|ip| ip.to_string()).collect::<Vec<_>>()}})),
+                Err(e) => respond_json(req, 409, json!({"ok": false, "error": sentence(&e)})),
+            };
+        }
         (Method::Post, "/api/solar/config") => {
             return match post_solar_config(ctx, &body) {
                 Ok(data) => {
@@ -734,9 +853,21 @@ fn get_weather(ctx: &Ctx) -> Value {
         None => None,
     };
     let v = match weather::forecast(&ctx.client, location.clone()) {
-        Ok(w) => json!({"weather": w, "fetched_at": unix_now(), "stale": false, "error": null, "needs_location": false,
-                        "loading": false, "locked_by": locked_by, "off": false}),
+        Ok(w) => {
+            if metrics::enabled() {
+                let c = &w.current;
+                metrics::record(
+                    Table::WeatherSnapshots,
+                    metrics_row! {"location" => w.location.name, "latitude" => w.location.latitude, "longitude" => w.location.longitude,
+                                  "temp" => c.temp, "feels_like" => c.feels_like, "humidity" => c.humidity, "wind_kmh" => c.wind_kmh,
+                                  "uv" => c.uv, "code" => c.code, "forecast" => json!({"hourly": w.hourly, "daily": w.daily})},
+                );
+            }
+            json!({"weather": w, "fetched_at": unix_now(), "stale": false, "error": null, "needs_location": false,
+                   "loading": false, "locked_by": locked_by, "off": false})
+        }
         Err(e) => {
+            metrics::record(Table::Errors, metrics_row! {"source" => "weather", "message" => e.message});
             // Offline: keep showing the last forecast for a while, marked as such, not nothing.
             let recent = |p: &Value| !p["weather"].is_null() && unix_now().saturating_sub(p["fetched_at"].as_u64().unwrap_or(0)) < WEATHER_STALE_MAX;
             match previous.filter(recent) {
@@ -775,6 +906,28 @@ fn post_weather_location(ctx: &Ctx, body: &Value) -> ApiResult {
 // Solar (Fronius inverter; see solar.rs)
 // ----------------------------------------------------------------------------
 
+/// Looking for inverters on the network: in progress, and what the last search found.
+#[derive(Default)]
+struct SolarScan {
+    running: bool,
+    found: Vec<String>,
+    searched: bool,
+}
+
+/// Search the controller's /24 network for Fronius inverters (one search at a time; a few seconds).
+fn scan_for_inverters(ctx: &Ctx) -> Result<Vec<std::net::Ipv4Addr>, String> {
+    let Ok(_one) = ctx.solar_scanning.try_lock() else { return Err("a search is already running".into()) };
+    ctx.solar_scan.lock().unwrap_or_else(|p| p.into_inner()).running = true;
+    let result = crate::discover::find_fronius(solar::controller_ip());
+    let mut scan = ctx.solar_scan.lock().unwrap_or_else(|p| p.into_inner());
+    scan.running = false;
+    scan.searched = true;
+    scan.found = result.as_ref().map(|v| v.iter().map(|ip| ip.to_string()).collect()).unwrap_or_default();
+    drop(scan);
+    *ctx.solar.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    result
+}
+
 const SOLAR_TTL: Duration = Duration::from_secs(4); // the page asks every 5 s
 const SOLAR_STALE_MAX: u64 = 10 * 60; // keep showing the last reading this long if the inverter stops answering
 
@@ -783,9 +936,14 @@ const SOLAR_STALE_MAX: u64 = 10 * 60; // keep showing the last reading this long
 /// Like the weather, never waits on the inverter while holding a lock others need.
 fn get_solar(ctx: &Ctx) -> Value {
     let locked_by = solar::locked_by();
+    let scan = {
+        let s = ctx.solar_scan.lock().unwrap_or_else(|p| p.into_inner());
+        json!({"running": s.running, "searched": s.searched, "found": s.found})
+    };
     let base = |address: Option<&str>| {
         json!({"configured": address.is_some(), "address": address.map(|a| a.split("://").nth(1).unwrap_or(a)),
-               "locked_by": locked_by, "hint": solar::ADDRESS_HINT, "reading": null, "read_at": null, "stale": false, "error": null, "loading": false})
+               "locked_by": locked_by, "scan": scan, "reading": null, "read_at": null, "stale": false,
+               "error": null, "loading": false})
     };
     let address = match solar::address() {
         Ok(Some(a)) => a,
@@ -822,10 +980,14 @@ fn get_solar(ctx: &Ctx) -> Value {
     let mut v = base(Some(&address));
     match solar::read(&ctx.solar_client, &address) {
         Ok(r) => {
+            if let Ok(Value::Object(row)) = serde_json::to_value(&r) {
+                metrics::record(Table::SolarReadings, row);
+            }
             v["reading"] = json!(r);
             v["read_at"] = json!(unix_now());
         }
         Err(e) => {
+            metrics::record(Table::Errors, metrics_row! {"source" => "solar", "message" => e});
             // Inverter not answering (e.g. it's off): keep the last reading for a few minutes,
             // marked as not updating, rather than dropping the card straight away.
             let recent = |p: &Value| !p["reading"].is_null() && unix_now().saturating_sub(p["read_at"].as_u64().unwrap_or(0)) < SOLAR_STALE_MAX;
@@ -841,7 +1003,7 @@ fn get_solar(ctx: &Ctx) -> Value {
     v
 }
 
-/// {address: "192.168.1.60"} (tested before saving) or {clear: true}.
+/// {address: "<inverter address>"} (tested before saving) or {clear: true}.
 fn post_solar_config(ctx: &Ctx, body: &Value) -> ApiResult {
     if let Some(from) = solar::locked_by() {
         return Err((409, format!("The inverter address is set in {}. Change it there.", from)));
@@ -864,7 +1026,9 @@ fn sentence(e: &str) -> String {
 }
 
 fn get_system(ctx: &Ctx) -> ApiResult {
-    system(ctx)
+    let sys = system(ctx)?;
+    record_system(&sys);
+    Ok(sys)
 }
 
 fn get_zones(ctx: &Ctx) -> ApiResult {
@@ -873,7 +1037,47 @@ fn get_zones(ctx: &Ctx) -> ApiResult {
     for i in 0..zone_count(&sys) {
         zones.push(query(ctx, 2, i, "ZonesV2")?);
     }
+    for z in &zones {
+        record_zone(z);
+    }
     Ok(Value::Array(zones))
+}
+
+/// Controller temperatures are x100.
+fn celsius(v: &Value, key: &str) -> Option<f64> {
+    v.get(key).and_then(Value::as_f64).map(|t| t / 100.0)
+}
+
+fn flag(v: &Value, key: &str) -> bool {
+    v.get(key).map_or(false, |x| x.as_bool().unwrap_or_else(|| x.as_i64().unwrap_or(0) != 0))
+}
+
+fn record_system(sys: &Value) {
+    if !metrics::enabled() {
+        return;
+    }
+    metrics::record(
+        Table::SystemSnapshots,
+        metrics_row! {"source" => "web", "sys_on" => num(sys, "SysOn") == 1, "mode" => sys.get("SysMode"), "fan" => sys.get("SysFan"),
+                      "setpoint" => celsius(sys, "Setpoint"), "temp" => celsius(sys, "Temp"), "supply" => celsius(sys, "Supply"),
+                      "sleep_timer" => sys.get("SleepTimer"), "warnings" => sys.get("Warnings"), "ac_error" => sys.get("ACError"), "raw" => sys},
+    );
+}
+
+fn record_zone(z: &Value) {
+    if !metrics::enabled() {
+        return;
+    }
+    metrics::record(
+        Table::ZoneSnapshots,
+        metrics_row! {"source" => "web", "zone" => z.get("Index"), "name" => z.get("Name"), "mode" => z.get("Mode"),
+                      "temp" => celsius(z, "Temp"), "setpoint" => celsius(z, "Setpoint"), "max_air" => z.get("MaxAir"),
+                      "min_air" => z.get("MinAir"), "sensor_fault" => flag(z, "SensorFault"), "damper_fault" => flag(z, "DmpFlt"), "raw" => z},
+    );
+}
+
+fn automation_state() -> Value {
+    json!({"enabled": automation::enabled(), "acting": automation::ACTING, "recording": metrics::enabled()})
 }
 
 fn get_schedules(ctx: &Ctx) -> ApiResult {
@@ -1393,7 +1597,7 @@ mod tests {
     #[test]
     fn only_settings_are_protected() {
         for (m, p) in [(Method::Get, "/api/settings"), (Method::Post, "/api/settings"), (Method::Post, "/api/weather/search"),
-                       (Method::Post, "/api/weather/location"), (Method::Post, "/api/solar/config")] {
+                       (Method::Post, "/api/weather/location"), (Method::Post, "/api/solar/config"), (Method::Post, "/api/solar/discover")] {
             assert!(is_protected(&m, p), "{} {} should need the password", m, p);
         }
         for (m, p) in [(Method::Get, "/api/system"), (Method::Post, "/api/system"), (Method::Get, "/api/zones"), (Method::Post, "/api/zones/1"),

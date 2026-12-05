@@ -1,8 +1,11 @@
-# iZone web UI as a service.
-#   Start:     IZONE_IP=http://192.168.1.50 docker compose up -d --build
+# iZone web UI as a service, with metrics (TimescaleDB) and dashboards (Grafana).
+#   Start:     just up            (asks for the controller address and creates the database passwords in .env)
 #   Logs:      docker compose logs -f
-#   Reset pw:  docker compose exec izone-web izone web reset-password -y   (then choose a new one in the web UI)
-#   Remove:    docker compose down -v --rmi local   (container, data volume and image)
+#   Reset pw:  docker compose exec izone-web izone web reset-password -y   (then choose a new one in Settings)
+#   Remove:    docker compose down -v --rmi local   (containers, volumes and image; keeps the metrics in data/)
+#
+# Metrics live in ${IZONE_DATA_DIR:-./data}/postgres on this computer (gitignored). izone keeps
+# working if the database is down: rows wait in its spool and are sent when it's back.
 services:
   izone-web:
     build: .
@@ -10,14 +13,15 @@ services:
     container_name: izone-web
     restart: unless-stopped
     environment:
-      IZONE_IP: ${IZONE_IP:-http://192.168.1.50}   # your iZone controller
-      IZONE_WEATHER_LOCATION: ${IZONE_WEATHER_LOCATION:-}   # optional, e.g. "Springfield, NSW"; else pick it in the web UI
-      IZONE_SOLAR_IP: ${IZONE_SOLAR_IP:-}   # optional Fronius inverter, e.g. 192.168.1.60; else set it in the web UI
+      IZONE_IP: ${IZONE_IP:?run "just up" (it finds your controller), or set IZONE_IP in .env}   # your iZone controller
+      IZONE_WEATHER_LOCATION: ${IZONE_WEATHER_LOCATION:-}   # optional, e.g. "Springfield, NSW"; else pick it in Settings
+      IZONE_SOLAR_IP: ${IZONE_SOLAR_IP:-}   # optional Fronius inverter address; else found automatically or set in Settings
+      IZONE_METRICS_URL: postgres://izone:${POSTGRES_PASSWORD:?run "just up" (it creates them), or set POSTGRES_PASSWORD in .env}@timescaledb:5432/izone
       TZ: ${TZ:-}   # optional, e.g. Australia/Sydney: ranks weather place matches from your country first
     ports:
       - "${IZONE_WEB_PORT:-8080}:8080"   # use "127.0.0.1:8080:8080" to allow this computer only
     volumes:
-      - izone-data:/data
+      - izone-data:/data   # Settings password, saved locations, automation switch, metrics spool
     read_only: true
     tmpfs:
       - /tmp
@@ -26,5 +30,45 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  timescaledb:
+    image: timescale/timescaledb:latest-pg17
+    container_name: izone-timescaledb
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: izone
+      POSTGRES_USER: izone
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run "just up" (it creates them), or set POSTGRES_PASSWORD in .env}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?run "just up" (it creates them), or set GRAFANA_DB_PASSWORD in .env}
+      TIMESCALEDB_TELEMETRY: "off"
+    volumes:
+      - ${IZONE_DATA_DIR:-./data}/postgres:/var/lib/postgresql/data   # years of history: back it up (just backup-metrics)
+      - ./contrib/timescaledb:/docker-entrypoint-initdb.d:ro           # first start: Grafana's read-only user
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U izone -d izone"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    # Not published: izone and Grafana reach it on the Compose network. For psql from this
+    # computer only, add:   ports: ["127.0.0.1:5432:5432"]
+
+  grafana:
+    image: grafana/grafana-oss:latest
+    container_name: izone-grafana
+    restart: unless-stopped
+    depends_on:
+      - timescaledb
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?run "just up" (it creates them), or set GRAFANA_ADMIN_PASSWORD in .env}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?run "just up" (it creates them), or set GRAFANA_DB_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana-state:/var/lib/grafana                               # users and preferences (dashboards come from the repo)
+      - ./contrib/grafana/provisioning:/etc/grafana/provisioning:ro  # data source (and, later, dashboards)
+
 volumes:
   izone-data:
+  grafana-state:

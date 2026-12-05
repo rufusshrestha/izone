@@ -12,6 +12,9 @@ mod commands;
 mod constants;
 mod helpers;
 mod models;
+mod automation;
+mod discover;
+mod metrics;
 mod solar;
 mod weather;
 mod web;
@@ -68,6 +71,11 @@ enum Commands {
     /// Ventilation system control (ventilation|vent)
     #[clap(name = "ventilation", alias = "vent")]
     Ventilation(VentilationArgs),
+    /// Find the iZone controller and Fronius inverter on your network.
+    Discover {
+        #[arg(long, help = "Print what's found as .env lines (IZONE_IP=..., IZONE_SOLAR_IP=...)")]
+        env: bool,
+    },
     /// Show live solar data from a Fronius inverter. (solar|pv)
     #[clap(name = "solar", alias = "pv")]
     Solar(SolarArgs),
@@ -335,10 +343,10 @@ struct SolarArgs {
 
 #[derive(clap::Subcommand, Debug)]
 enum SolarAction {
-    /// Save the inverter's address (tested first), e.g. 192.168.1.60.
+    /// Save the inverter's address (tested first). `izone discover` finds it.
     #[clap(name = "set-address")]
     SetAddress {
-        #[arg(help = "e.g. 192.168.1.60 or fronius.local")]
+        #[arg(help = "Its IP address or host name, e.g. 192.168.1.50")]
         address: String,
     },
     /// Forget the saved inverter address.
@@ -816,6 +824,7 @@ fn main() {
         Commands::Off => {
             system::turn_off_ac(&client);
         }
+        Commands::Discover { env } => discover::cli(env),
         Commands::Solar(args) => match args.action {
             None => solar::show(args.watch),
             Some(SolarAction::SetAddress { address }) => solar::cli_set_address(&address),

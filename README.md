@@ -23,6 +23,8 @@ A comprehensive command-line interface for controlling Airstream iZone air condi
   - [Weather](#weather)
 - [Web UI](#web-ui)
   - [Solar](#solar)
+  - [Metrics and Grafana](#metrics-and-grafana)
+  - [Automation switch](#automation-switch)
 - [Examples](#examples)
 - [Zone Configuration](#zone-configuration)
 - [Troubleshooting](#troubleshooting)
@@ -47,9 +49,25 @@ A comprehensive command-line interface for controlling Airstream iZone air condi
 ```bash
 git clone https://github.com/rufusshrestha/izone.git
 cd izone
-cargo build --release
-sudo cp target/release/izone /usr/local/bin/
+just install      # or: cargo install --path .
 ```
+
+`just install` builds a release and installs `izone` to `~/.cargo/bin` (with `cargo install`,
+the standard way) or `~/.local/bin`, whichever is on your PATH, without sudo. Only if neither is
+on your PATH does it offer `/usr/local/bin`, and asks before using sudo. `just install ~/bin`
+installs into a folder of your choice. It warns if another `izone` would still run first.
+
+To remove it again:
+
+```bash
+just uninstall    # everything izone installed, except the metrics (asks first)
+```
+
+`just uninstall` removes the Docker containers, images and volumes, the `izone web` systemd service,
+`~/.config/izone` (settings and the Settings password), caches, the build output and every
+installed `izone` command (asking before any sudo; a copy owned by a system package is left for
+your package manager). It keeps `data/` (metrics and backups), and `.env` while metrics exist,
+since it holds their passwords.
 
 ### Prerequisites
 
@@ -66,7 +84,15 @@ The iZone CLI supports configuration files for customizing the controller IP add
 2. `./izone.toml` (current directory)
 3. `~/.izone.toml` (home directory)
 
-If no config file is found, it defaults to `http://192.168.1.50`.
+There is no built-in controller address. If `izone_ip` isn't set (in a config file or `IZONE_IP`),
+izone looks for the controller on your network once (a broadcast that iZone bridges answer),
+saves what it finds to your config file, and uses that from then on. If nothing answers,
+commands that need the controller say so and tell you where to set it.
+
+```bash
+izone discover          # find the iZone controller and Fronius inverter on your network
+izone discover --env    # the same, as IZONE_IP=... / IZONE_SOLAR_IP=... lines
+```
 
 #### Creating a Config File
 
@@ -103,9 +129,9 @@ izone_ip = "http://192.168.1.50"
 # Leave it out to pick the location on first run instead (see Weather).
 # weather_location = "Springfield, NSW"
 
-# Optional: Fronius inverter address for the web UI's solar card.
-# Leave it out to set it in the web UI instead.
-# solar_ip = "192.168.1.60"
+# Optional: Fronius inverter address. Leave it out to have it found automatically
+# or set it in the web UI.
+# solar_ip = "192.168.1.50"
 ```
 
 ### Zone Name Configuration
@@ -617,22 +643,62 @@ autonomy. izone reads the inverter's Solar API directly (`GetPowerFlowRealtimeDa
 the separate `solar` tool doesn't need to run. The Solar API must be turned on in the
 inverter's settings.
 
-Until an address is set, the card shows **Solar not configured**, suggesting the `solar`
-tool's default address (`192.168.1.60`), and points to **Settings → Solar inverter**, where
-you enter the address and press Connect (nothing is contacted until then). The address is
-tested before it's saved. To set it
+When no inverter is set, `izone web` looks for one on the controller's network when it starts
+(asking each address for the Solar API version) and uses it if exactly one answers; the card
+shows "Looking for your solar inverter…" meanwhile. `izone solar` does the same on its first run.
+**Settings → Solar inverter → Find on network** searches again.
+
+If none is found, the card shows **Solar not configured** and points to **Settings → Solar
+inverter**, where you enter the address and press Connect. The address is tested before it's
+saved. To set it
 in configuration instead (this also locks it in the web UI), use `solar_ip` in the config
 file or the `IZONE_SOLAR_IP` environment variable.
 
 The same data is available in the terminal:
 
 ```bash
-izone solar                          # first run asks for the address (Enter = 192.168.1.60)
+izone solar                          # first run finds the inverter (asks only if it can't)
 izone solar -w                       # keep refreshing (every 5 s; -w 2 for every 2 s)
-izone solar set-address 192.168.1.60   # tested before it's saved
+izone solar set-address 192.168.1.50    # your inverter's address; tested before it's saved
 izone solar clear-address
 izone -v solar                       # raw JSON
 ```
+
+### Metrics and Grafana
+
+`izone web` can record everything it sees and does in a PostgreSQL/TimescaleDB database, for
+Grafana dashboards now and automation later. The CLI never connects to a database.
+
+- **What's recorded:** AC system and zone readings, solar readings, weather (including the
+  forecast as fetched), every change made (path, request, result, time taken), every web request
+  (status, time taken), errors (controller, inverter, weather) and the automation switch.
+  Passwords are never recorded.
+- **Where:** Docker Compose runs TimescaleDB with its files in `data/postgres` in this folder
+  (set `IZONE_DATA_DIR` in `.env` to use another path). `data/` is gitignored. Readings are
+  compressed after 7 days and kept; web request logs are kept for 90 days.
+- **Grafana** runs at http://localhost:3000 (`just grafana`; user `admin`, password
+  `GRAFANA_ADMIN_PASSWORD` in `.env`). It reads the database with its own read-only user. Its
+  connection is set up from `contrib/grafana/provisioning/`.
+- **Never in the way:** if the database is down or slow, izone carries on; rows wait in a spool
+  (`metrics-spool/` in izone's data folder, up to 100 MB) and are sent when it's back.
+- **Optional:** without `IZONE_METRICS_URL` (or `metrics_url` in the config file), nothing is
+  recorded. Outside Docker, point it at any PostgreSQL; without TimescaleDB the tables stay
+  plain (no compression).
+
+```bash
+just backup-metrics    # save a backup to data/backups/ (pg_dump)
+just delete-metrics    # delete all history (asks you to type DELETE)
+```
+
+`just clean` and `just fresh` keep the metrics. Back up `data/postgres` with `just backup-metrics`,
+not by copying the folder while the database runs.
+
+### Automation switch
+
+The Climate tab has an **Automation** on/off switch (off by default, open like the other
+controls). It's saved across restarts and every change is recorded; it never affects data
+gathering. The automation rules themselves come in a later release, so for now the switch is
+stored and recorded but nothing acts on it.
 
 ### Settings password
 
@@ -691,20 +757,23 @@ A manual unit file is in `contrib/izone-web.service`.
 The easiest way is [`just`](https://github.com/casey/just) (`brew install just`):
 
 ```bash
-just up        # asks for anything missing (controller address, port), then starts it
-just fresh     # start over: remove the container and data volume (password, weather location), rebuild, start
+just up        # first run: finds the controller, creates the database passwords, starts everything, shows the Grafana login
+just fresh     # start over: remove the containers and volumes (password, saved locations), rebuild, start
+just grafana   # the dashboard address and login
 just logs      # follow the logs
-just clean     # remove everything: container, image, data volume, .env, local web data, target/
+just clean     # remove containers, image, volumes, local web data, target/ (keeps the metrics)
+just uninstall # remove everything izone installed, including ~/.config/izone and the izone command (keeps the metrics)
 just           # list all tasks
 ```
 
-Or with Docker Compose directly:
+Or with Docker Compose directly (`.env` must hold `POSTGRES_PASSWORD`, `GRAFANA_DB_PASSWORD` and
+`GRAFANA_ADMIN_PASSWORD`; `just up` creates them):
 
 ```bash
 IZONE_IP=http://192.168.1.50 docker compose up -d --build
 docker compose logs -f
 docker compose exec izone-web izone web reset-password -y
-docker compose down -v --rmi local           # remove container, data volume and image
+docker compose down -v --rmi local           # remove containers, volumes and image (the metrics in data/ stay)
 ```
 
 The container runs as a non-root user with a read-only filesystem and no capabilities;

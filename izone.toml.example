@@ -5,16 +5,20 @@
 #   3. ~/.izone.toml (home directory)
 #
 # The program will search for config files in the order listed above
-# and use the first one found. If no config file is found, it will
-# use the default IP address: http://192.168.1.50
+# and use the first one found. If izone_ip isn't set anywhere (and IZONE_IP isn't either),
+# izone looks for the controller on your network once and saves what it finds.
 
-# iZone controller IP address (including http://)
-izone_ip = "http://192.168.1.50"
+# iZone controller address (including http://). Example; leave it out to find it automatically.
+# izone_ip = "http://192.168.1.50"
 
 # Optional: weather location for `izone weather` and the web UI.
 # A suburb or town, "<latitude>,<longitude>", or "off". Leave it out to pick it on first run.
 # weather_location = "Springfield, NSW"
 
-# Optional: Fronius inverter address for the web UI's solar card.
-# Leave it out to set it in the web UI instead.
-# solar_ip = "192.168.1.60"
+# Optional: Fronius inverter address (example). Leave it out to have it found automatically
+# or set in the web UI.
+# solar_ip = "192.168.1.50"
+
+# Optional: record metrics from `izone web` in PostgreSQL/TimescaleDB (Docker Compose sets this).
+# The CLI never connects to a database.
+# metrics_url = "postgres://izone:PASSWORD@localhost:5432/izone"

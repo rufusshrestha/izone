@@ -40,7 +40,7 @@ pub fn get_system_status(client: &Client) {
                     "Unexpected response from iZone controller at {}.\n\
                     Ensure your configuration has the correct iZone IP and the controller is reachable in your network.\n\
                     Error details: Failed to parse system status response - {}",
-                    &**constants::IZONE_IP, e
+                    constants::controller().unwrap_or("?"), e
                 ).red()
             );
             crate::helpers::exit_with_usage();
@@ -167,7 +167,7 @@ pub fn get_system_temperature(client: &Client) {
                     "Unexpected response from iZone controller at {}.\n\
                     Ensure your configuration has the correct iZone IP and the controller is reachable in your network.\n\
                     Error details: Failed to parse controller temperature response - {}",
-                    &**constants::IZONE_IP, e
+                    constants::controller().unwrap_or("?"), e
                 ).red()
             );
             crate::helpers::exit_with_usage();
