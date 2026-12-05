@@ -22,6 +22,8 @@ use crate::constants;
 
 const FORECAST_URL: &str = "https://api.open-meteo.com/v1/forecast";
 const GEOCODE_URL: &str = "https://geocoding-api.open-meteo.com/v1/search";
+/// OpenStreetMap's geocoder, for postcodes (Open-Meteo has none for some countries, e.g. Australia).
+const POSTCODE_URL: &str = "https://nominatim.openstreetmap.org/search";
 const LOOKUP_TTL: u64 = 30 * 24 * 3600;
 pub const HOURS: usize = 12;
 
@@ -365,6 +367,9 @@ pub fn search(client: &Client, query: &str) -> Result<Vec<Candidate>, String> {
         let name = format!("{:.2}, {:.2}", lat, lon);
         return Ok(vec![Candidate { name: name.clone(), label: name, latitude: lat, longitude: lon }]);
     }
+    if is_postcode(q) {
+        return postcode_search(client, q);
+    }
     let results = if q.contains(',') {
         // "Springfield, NSW": the geocoder handles the qualifier itself.
         geocode_results(client, q, 10, None)?
@@ -380,6 +385,64 @@ pub fn search(client: &Client, query: &str) -> Result<Vec<Candidate>, String> {
         rank(all, q, tz.as_deref(), country.as_deref())
     };
     Ok(results.iter().filter_map(to_candidate).take(6).collect())
+}
+
+/// What to say when a search finds nothing.
+pub fn not_found(q: &str) -> String {
+    let q = q.trim();
+    if is_postcode(q) {
+        format!("no place with postcode {} was found; try the suburb or town name", q)
+    } else {
+        format!("no place called {:?} was found; try a nearby suburb or town, or \"<latitude>,<longitude>\"", q)
+    }
+}
+
+/// "2000", "90210", "10115": a postcode rather than a place name.
+fn is_postcode(q: &str) -> bool {
+    (3..=6).contains(&q.len()) && q.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Places for a postcode, in this country (from the time zone) when known: OpenStreetMap first,
+/// then Open-Meteo entries listing exactly this postcode. Never "nearby" postcodes elsewhere.
+fn postcode_search(client: &Client, q: &str) -> Result<Vec<Candidate>, String> {
+    let country = timezone_lookup(client).ok().flatten().and_then(|(_, cc)| cc);
+    let mut query = vec![("postalcode", q.to_string()), ("format", "jsonv2".into()), ("addressdetails", "1".into()), ("limit", "6".into())];
+    if let Some(cc) = &country {
+        query.push(("countrycodes", cc.to_lowercase()));
+    }
+    let mut found: Vec<Candidate> = get_json(client, POSTCODE_URL, &query, "the postcode lookup (OpenStreetMap)")
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| postcode_candidate(r, q))
+        .collect();
+    if found.is_empty() {
+        let results = geocode_results(client, q, 20, country.as_deref())?;
+        let exact = |r: &&Value| r["postcodes"].as_array().map_or(false, |p| p.iter().any(|x| x.as_str() == Some(q)));
+        found = results.iter().filter(exact).filter_map(to_candidate).collect();
+    }
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|c| seen.insert(c.name.clone()));
+    found.truncate(6);
+    Ok(found)
+}
+
+/// One OpenStreetMap postcode result -> "Sydney, New South Wales" / "Sydney 2000, New South Wales, Australia".
+fn postcode_candidate(r: &Value, postcode: &str) -> Option<Candidate> {
+    let lat = r["lat"].as_str()?.parse().ok()?;
+    let lon = r["lon"].as_str()?.parse().ok()?;
+    let a = &r["address"];
+    let part = |k: &str| a[k].as_str().filter(|s| !s.is_empty());
+    let place = ["suburb", "town", "city", "village", "hamlet", "municipality"].iter().find_map(|k| part(k))?;
+    let state = part("state");
+    let name = [Some(place), state].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let label = [Some(format!("{} {}", place, postcode)), state.map(str::to_string), part("country").map(str::to_string)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
+    valid_coordinates(lat, lon).then_some(Candidate { name, label, latitude: lat, longitude: lon })
 }
 
 /// The best match for a place name in the config file (cached).
@@ -767,7 +830,11 @@ pub(crate) fn setup_step(client: &Client) {
                 }
                 return;
             }
-            Ok(_) => eprintln!("{} No place called {:?} was found. Try a nearby suburb or town.", "✗".yellow(), q),
+            Ok(_) => eprintln!("{} {}.", "✗".yellow(), {
+                let m = not_found(&q);
+                let mut c = m.chars();
+                c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default()
+            }),
             Err(e) => eprintln!("{} {}", "✗".yellow(), e),
         }
     }
@@ -799,7 +866,7 @@ pub fn cli_set_location(client: &Client, input: &str) {
     }
     let matches = search(client, input).unwrap_or_else(|e| fail(e));
     if matches.is_empty() {
-        fail(format!("no place called {:?} was found; try a nearby suburb or town, or \"<latitude>,<longitude>\"", input.trim()));
+        fail(not_found(input));
     }
     let c = &matches[pick_match(&matches)];
     match save_choice(c.latitude, c.longitude, &c.name) {
@@ -882,6 +949,19 @@ mod tests {
         let leftovers = fs::read_dir(path.parent().unwrap()).unwrap().count();
         assert_eq!(leftovers, 1, "no temp files left behind");
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn postcodes() {
+        assert!(is_postcode("2000") && is_postcode("90210") && is_postcode("10115"));
+        assert!(!is_postcode("21") && !is_postcode("Springfield") && !is_postcode("2167a") && !is_postcode("1234567"));
+        let r = serde_json::json!({"lat": "-33.9715864", "lon": "150.8934530",
+            "address": {"postcode": "2000", "suburb": "Sydney", "city": "Sydney", "state": "New South Wales", "country": "Australia"}});
+        let c = postcode_candidate(&r, "2000").unwrap();
+        assert_eq!(c.name, "Sydney, New South Wales");
+        assert_eq!(c.label, "Sydney 2000, New South Wales, Australia");
+        assert!((c.latitude + 33.97).abs() < 0.01);
+        assert!(postcode_candidate(&serde_json::json!({"lat": "x", "lon": "1", "address": {"suburb": "A"}}), "1").is_none());
     }
 
     #[test]

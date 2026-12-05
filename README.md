@@ -634,6 +634,9 @@ file or the `IZONE_WEATHER_LOCATION` environment variable: a place name,
 
 Weather data comes from [Open-Meteo](https://open-meteo.com/) (free, no account). Only the
 place name you search for and the saved coordinates (rounded to about 1 km) are sent to it.
+You can also type a postcode (e.g. `2000`): Open-Meteo has none for some countries, including
+Australia, so postcodes are looked up with [OpenStreetMap](https://nominatim.org/) in your
+country (from the system time zone); only the postcode is sent.
 
 ## Web UI
 

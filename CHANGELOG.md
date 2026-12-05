@@ -5,6 +5,13 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.6.3] - 2026-12-05
+
+### Fixed
+- Weather location by postcode (e.g. `2000`): looked up with OpenStreetMap in your country
+  (Open-Meteo has no Australian postcodes, so it showed places overseas whose postcodes merely
+  started with those digits). Only exact postcode matches are shown.
+
 ## [1.6.2] - 2026-12-05
 
 ### Added

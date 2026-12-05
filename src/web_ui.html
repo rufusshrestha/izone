@@ -930,7 +930,7 @@ async function searchPlaces(form) {
   wxMatches = r;
   list.innerHTML = r.length
     ? `<div class="hint">Closest matches. Pick one:</div>` + r.map((c, i) => `<button type="button" data-action="wx-pick" data-i="${i}">${icon("pin")}<span>${esc(c.label)}</span></button>`).join("")
-    : `<div class="none">No place called “${esc(q)}” was found. Try a nearby suburb or town.</div>`;
+    : `<div class="none">${/^\d{3,6}$/.test(q) ? `No place with postcode ${esc(q)} was found. Try the suburb or town name.` : `No place called “${esc(q)}” was found. Try a nearby suburb or town.`}</div>`;
   const first = list.querySelector("button");
   if (first) first.focus();
 }
