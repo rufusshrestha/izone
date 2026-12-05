@@ -202,7 +202,7 @@ install dest="":
       echo "      Remove it, or put $(dirname "$installed") earlier in your PATH. ('just uninstall' removes every copy.)"
     fi
 
-# Removes: containers, images, volumes, the systemd service, ~/.config/izone (settings, Settings password),
+# Removes: containers, images, volumes, ~/.config/izone (settings, Settings password),
 # caches, build output and every installed izone command. Keeps data/ (metrics, backups), and .env while
 # metrics exist (it holds their passwords).
 # Remove everything izone installed, except the metrics
@@ -223,7 +223,7 @@ uninstall:
     } | while read -r b; do realpath "$b"; done | awk '!seen[$0]++')
     echo "This removes:"
     echo "  - the izone containers, their images and volumes (Settings password, saved locations, Grafana's users)"
-    echo "  - the izone-web systemd service, if installed"
+    echo "  - a local izone-web systemd service left by an older version, if any"
     echo "  - settings and caches: $cfg, $cache, $share"
     echo "  - the build output (target/)"
     if ((${#bins[@]})); then for b in "${bins[@]}"; do echo "  - the izone command: $b"; done; else echo "  - (no installed izone command found)"; fi

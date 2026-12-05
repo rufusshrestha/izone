@@ -1,13 +1,11 @@
 // izone/src/web_install.rs
 //
-// `izone web install-service` (Linux, systemd user service) and `izone web uninstall`,
-// which removes everything `izone web` stores locally.
+// `izone web uninstall`: removes everything `izone web` stores locally. The web UI runs in
+// Docker; older versions could also install a systemd user service, which this still removes.
 
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-
-use colored::Colorize;
 
 use crate::web_auth;
 
@@ -19,57 +17,6 @@ fn unit_path() -> Option<PathBuf> {
 
 fn systemctl(args: &[&str]) -> bool {
     Command::new("systemctl").arg("--user").args(args).status().map(|s| s.success()).unwrap_or(false)
-}
-
-/// The unit file contents for running `izone web` as a systemd user service.
-pub fn unit_file(exe: &str, host: &str, port: u16) -> String {
-    format!(
-        "[Unit]
-Description=iZone web UI
-Documentation=https://github.com/rufusshrestha/izone
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-ExecStart={exe} web --host {host} --port {port}
-Restart=on-failure
-RestartSec=5
-# Optional: set the controller address here instead of ~/.config/izone/config.toml
-#Environment=IZONE_IP=http://192.168.1.50
-NoNewPrivileges=true
-UMask=0077
-
-[Install]
-WantedBy=default.target
-"
-    )
-}
-
-pub fn install_service(host: &str, port: u16) -> Result<(), String> {
-    if !cfg!(target_os = "linux") {
-        return Err("install-service uses systemd and is only available on Linux. \
-                    On macOS/Windows, run `izone web` directly or use Docker (see README)."
-            .to_string());
-    }
-    let exe = std::env::current_exe().map_err(|e| format!("could not find the izone binary: {}", e))?;
-    let exe = exe.canonicalize().unwrap_or(exe);
-    let path = unit_path().ok_or("could not find the user config directory")?;
-    fs::create_dir_all(path.parent().unwrap()).map_err(|e| format!("could not create {}: {}", path.parent().unwrap().display(), e))?;
-    fs::write(&path, unit_file(&exe.display().to_string(), host, port))
-        .map_err(|e| format!("could not write {}: {}", path.display(), e))?;
-    println!("Wrote {}", path.display());
-    if !systemctl(&["daemon-reload"]) || !systemctl(&["enable", "--now", UNIT_NAME]) {
-        return Err(format!(
-            "the unit file was written, but systemctl failed. Try: systemctl --user enable --now {}",
-            UNIT_NAME
-        ));
-    }
-    println!("{} izone web is running as a user service on {}:{}", "✓".green(), host, port);
-    println!("  Status: systemctl --user status {}", UNIT_NAME);
-    println!("  Logs:   journalctl --user -u {} -f", UNIT_NAME);
-    println!("To keep it running when you're logged out: loginctl enable-linger $USER");
-    Ok(())
 }
 
 fn remove_dir_if_empty(dir: Option<PathBuf>, removed: &mut Vec<String>) {
@@ -84,7 +31,7 @@ fn remove_dir_if_empty(dir: Option<PathBuf>, removed: &mut Vec<String>) {
 pub fn uninstall() -> Result<Vec<String>, String> {
     let mut removed = Vec::new();
 
-    // 1. systemd user service (Linux)
+    // 1. A systemd user service left by an older version (Linux)
     if let Some(path) = unit_path().filter(|p| p.exists()) {
         systemctl(&["disable", "--now", UNIT_NAME]);
         fs::remove_file(&path).map_err(|e| format!("could not delete {}: {}", path.display(), e))?;

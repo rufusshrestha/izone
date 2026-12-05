@@ -63,7 +63,7 @@ To remove it again:
 just uninstall    # everything izone installed, except the metrics (asks first)
 ```
 
-`just uninstall` removes the Docker containers, images and volumes, the `izone web` systemd service,
+`just uninstall` removes the Docker containers, images and volumes,
 `~/.config/izone` (settings and the Settings password), caches, the build output and every
 installed `izone` command (asking before any sudo; a copy owned by a system package is left for
 your package manager). It keeps `data/` (metrics and backups), and `.env` while metrics exist,
@@ -85,9 +85,11 @@ The iZone CLI supports configuration files for customizing the controller IP add
 3. `~/.izone.toml` (home directory)
 
 There is no built-in controller address. If `izone_ip` isn't set (in a config file or `IZONE_IP`),
-izone looks for the controller on your network once (a broadcast that iZone bridges answer),
-saves what it finds to your config file, and uses that from then on. If nothing answers,
-commands that need the controller say so and tell you where to set it.
+the first command that needs the controller looks for it on your network (a broadcast that iZone
+bridges answer, with a spinner while it searches), saves what it finds to your config file, and
+uses that from then on. If nothing answers, it asks for the address (in scripts it says where to
+set it instead). `izone web` on the same computer uses the same config file; in Docker,
+`just up` puts the address in `.env`.
 
 ```bash
 izone discover          # find the iZone controller and Fronius inverter on your network
@@ -629,6 +631,9 @@ place name you search for and the saved coordinates (rounded to about 1 km) are 
 sleep timer, zones, schedules and installer settings. It works on phones and follows your
 light/dark mode.
 
+Run it with Docker (see [Docker](#docker)): `just up` starts the web UI, the metrics database
+and Grafana, and keeps them running. To try it in the foreground instead (stops with Ctrl+C):
+
 ```bash
 izone web                      # http://localhost:8080 (this computer only)
 izone web --host 0.0.0.0       # reachable from your network / VPN
@@ -729,7 +734,7 @@ The password is stored as an Argon2id hash, encrypted with AES-256-GCM:
 
 ```bash
 izone web reset-password       # forget the Settings password; Settings asks for a new one
-izone web uninstall            # remove the service, password and key, empty folders
+izone web uninstall            # remove the password and key, empty folders (and a service left by an older version)
 ```
 
 `uninstall` leaves your `config.toml` (the controller address, also used by the CLI) and the
@@ -740,17 +745,6 @@ izone web uninstall            # remove the service, password and key, empty fol
 Traffic is plain HTTP. Use a VPN to reach it from outside your network, or put it behind an
 HTTPS reverse proxy (e.g. Caddy or nginx) before port-forwarding. Behind a proxy on the same
 machine, the client address is taken from `X-Forwarded-For` (used for the Settings lockout).
-
-### Run as a service (Linux, systemd, no sudo)
-
-```bash
-izone web --host 0.0.0.0 install-service     # writes ~/.config/systemd/user/izone-web.service and starts it
-loginctl enable-linger $USER                 # keep it running while you're logged out
-journalctl --user -u izone-web -f            # logs
-izone web uninstall                          # stop and remove it (and the stored password)
-```
-
-A manual unit file is in `contrib/izone-web.service`.
 
 ### Docker
 

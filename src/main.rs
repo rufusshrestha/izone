@@ -14,6 +14,7 @@ mod helpers;
 mod models;
 mod automation;
 mod discover;
+mod progress;
 mod metrics;
 mod solar;
 mod weather;
@@ -384,10 +385,7 @@ enum WebAction {
         #[arg(short = 'y', long = "yes", help = "Don't ask for confirmation")]
         yes: bool,
     },
-    /// Install and start `izone web` as a systemd user service (Linux; uses --host/--port).
-    #[clap(name = "install-service")]
-    InstallService,
-    /// Remove everything `izone web` stored locally: service, password and key, empty folders.
+    /// Remove everything `izone web` stored locally: Settings password and key, empty folders.
     Uninstall {
         #[arg(short = 'y', long = "yes", help = "Don't ask for confirmation")]
         yes: bool,
@@ -690,7 +688,7 @@ fn confirm(question: &str) -> bool {
 
 /// `izone web uninstall`: remove everything `izone web` stored locally.
 fn web_uninstall(yes: bool) {
-    if !yes && !confirm("Remove the izone web service, your web password and its key?") {
+    if !yes && !confirm("Remove your Settings password and its key (and any service left by an older version)?") {
         eprintln!("Cancelled. No changes were made.");
         return;
     }
@@ -806,16 +804,16 @@ fn main() {
 
     let client = api::build_client();
 
+    // Commands that talk to the controller: make sure its address is known before printing
+    // anything (on first run this searches the network, with progress shown at a terminal).
+    if !matches!(cli.command, Commands::Web(_) | Commands::Weather(_) | Commands::Solar(_) | Commands::Discover { .. }) {
+        constants::ensure_controller_for_cli();
+    }
+
     match cli.command {
         Commands::Web(args) => match args.action {
             None => web::run(&args.host, args.port),
             Some(WebAction::ResetPassword { yes }) => web_reset_password(yes),
-            Some(WebAction::InstallService) => {
-                if let Err(e) = web_install::install_service(&args.host, args.port) {
-                    eprintln!("{}", format!("Error: {}", e).red());
-                    exit(1);
-                }
-            }
             Some(WebAction::Uninstall { yes }) => web_uninstall(yes),
         },
         Commands::On => {

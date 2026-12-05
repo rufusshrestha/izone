@@ -251,59 +251,112 @@ fn fail(e: &str) -> ! {
     std::process::exit(1);
 }
 
-/// The iZone controller's address, to know which network to search for the inverter (None:
-/// search this computer's network).
+/// The configured iZone controller's address, to know which network to search for the inverter
+/// (None: search this computer's network). Never searches for the controller itself.
 pub fn controller_ip() -> Option<std::net::Ipv4Addr> {
-    let url = crate::constants::controller().ok()?;
-    let host = url.split("://").nth(1).unwrap_or(url).split(['/', ':']).next()?;
+    let url = crate::constants::configured_controller()?;
+    let host = url.split("://").nth(1).unwrap_or(&url).split(['/', ':']).next()?.to_string();
     host.parse().ok()
 }
 
-/// `izone solar [--watch N]`. Not configured: looks for the inverter on the network and uses it
-/// if exactly one answers; otherwise asks in a terminal (suggesting what was found), or says
-/// how to set it.
-pub fn show(watch: Option<u64>) {
+/// Test an address and save it, with a spinner. Prints the outcome; returns the base URL.
+fn try_connect(raw: &str, found: bool) -> Result<String, String> {
     use colored::Colorize;
-    use std::io::IsTerminal;
-    let configured = address();
-    let mut suggestion: Option<String> = None;
-    if matches!(configured, Ok(None)) && locked_by().is_none() {
-        eprintln!("Solar not configured. Looking for a Fronius inverter on your network…");
-        match crate::discover::find_fronius(controller_ip()) {
-            Ok(found) if found.len() == 1 => {
-                cli_set_address(&found[0].to_string());
-                println!();
-            }
-            Ok(found) if !found.is_empty() => {
-                let list: Vec<String> = found.iter().map(|ip| ip.to_string()).collect();
-                eprintln!("Found more than one: {}", list.join(", "));
-                suggestion = Some(list[0].clone());
-            }
-            Ok(_) => eprintln!("None answered (is the inverter's Solar API turned on?)."),
-            Err(e) => eprintln!("Couldn't search: {}", e),
+    let shown = raw.split("://").nth(1).unwrap_or(raw).trim_end_matches('/').to_string();
+    let result = crate::progress::spin(&format!("Connecting to {}…", shown), || connect(&client(), raw));
+    match result {
+        Ok((base, r)) => {
+            eprintln!(
+                "{} {} Fronius inverter at {} {}",
+                "✓".green(),
+                if found { "Found" } else { "Connected to" },
+                shown.bold(),
+                format!("(producing {}; saved)", power(r.pv_w)).dimmed()
+            );
+            Ok(base)
+        }
+        Err(e) => {
+            eprintln!("{} {}", "✗".yellow(), sentence(&e));
+            Err(e)
         }
     }
+}
+
+fn sentence(e: &str) -> String {
+    let mut c = e.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// First run: find the inverter (spinner at a terminal) and save it if exactly one answers;
+/// otherwise let the person pick or type the address. Without a terminal, only the search runs.
+/// Returns the base URL, or None if it's still not set.
+fn find_or_ask() -> Option<String> {
+    use colored::Colorize;
+    let people = crate::progress::interactive();
+    let found = crate::progress::spin("Searching for your Fronius inverter on the network… please wait", || {
+        crate::discover::find_fronius(controller_ip())
+    });
+    let mut pick: Option<String> = None;
+    match found {
+        Ok(list) if list.len() == 1 => {
+            if let Ok(base) = try_connect(&list[0].to_string(), true) {
+                return Some(base);
+            }
+        }
+        Ok(list) if !list.is_empty() => {
+            eprintln!("{} Found {} Fronius inverters:", "✓".green(), list.len());
+            for (i, ip) in list.iter().enumerate() {
+                eprintln!("  {} {}", format!("{}.", i + 1).bold(), ip);
+            }
+            if people {
+                loop {
+                    let a = crate::constants::ask(&format!("Pick 1-{} [1]: ", list.len()));
+                    match a.parse::<usize>() {
+                        _ if a.is_empty() => break pick = Some(list[0].to_string()),
+                        Ok(n) if (1..=list.len()).contains(&n) => break pick = Some(list[n - 1].to_string()),
+                        _ => eprintln!("Enter a number from 1 to {}, or press Enter for 1.", list.len()),
+                    }
+                }
+            }
+        }
+        Ok(_) => eprintln!("{} No Fronius inverter answered on your network (is its Solar API turned on?).", "✗".yellow()),
+        Err(e) => eprintln!("{} Couldn't search the network: {}", "✗".yellow(), e),
+    }
+    if let Some(ip) = pick {
+        if let Ok(base) = try_connect(&ip, false) {
+            return Some(base);
+        }
+    }
+    if !people {
+        return None;
+    }
+    loop {
+        let a = crate::constants::ask("Enter the inverter's IP address (or press Enter to cancel): ");
+        if a.is_empty() {
+            return None;
+        }
+        if let Ok(base) = try_connect(&a, false) {
+            return Some(base);
+        }
+    }
+}
+
+/// `izone solar [--watch N]`. Not configured: finds the inverter on the network (or asks).
+pub fn show(watch: Option<u64>) {
+    use colored::Colorize;
     let base = match address() {
         Ok(Some(a)) => a,
-        Ok(None) if std::io::stdin().is_terminal() => {
-            println!("Enter your Fronius inverter's address.");
-            let a = match &suggestion {
-                Some(s) => crate::weather::prompt(&format!("Inverter address [{}]: ", s)),
-                None => crate::weather::prompt("Inverter address: "),
-            };
-            let a = match (a.is_empty(), suggestion) {
-                (false, _) => a,
-                (true, Some(s)) => s,
-                (true, None) => fail("no address entered"),
-            };
-            cli_set_address(&a);
-            println!();
-            address().ok().flatten().unwrap_or_else(|| fail("the address wasn't saved"))
-        }
-        Ok(None) => {
-            println!("Solar not configured. Set it with: izone solar set-address <inverter address> (izone discover finds it)");
-            std::process::exit(1);
-        }
+        Ok(None) if locked_by().is_none() => match find_or_ask() {
+            Some(base) => {
+                eprintln!();
+                base
+            }
+            None => {
+                eprintln!("Solar not configured. Set it with: izone solar set-address <inverter address> (izone discover finds it)");
+                std::process::exit(1);
+            }
+        },
+        Ok(None) => fail("the inverter address isn't set"),
         Err(e) => fail(&e),
     };
     let client = client();

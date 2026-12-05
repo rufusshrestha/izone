@@ -5,6 +5,23 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.6.1] - 2026-12-05
+
+### Changed
+- CLI first run, when no controller or inverter address is set: the search happens before any
+  output, with a spinner at a terminal ("Searching for your iZone controller on the network…
+  please wait"), then one result line ("✓ Found iZone controller at … (saved to …)") and the
+  command's normal output. If nothing answers, it asks for the address (checking it can be
+  reached first); `izone solar` lets you pick when several inverters answer. In scripts there's
+  no spinner or prompt.
+- `izone solar` no longer searches for the controller just to pick the network to scan.
+- The web UI runs in Docker (`just up`); `izone web` still runs it in the foreground.
+
+### Removed
+- `izone web install-service` and `contrib/izone-web.service` (running the web UI as a local
+  systemd service). `izone web uninstall` and `just uninstall` still remove a service installed
+  by an older version.
+
 ## [1.6.0] - 2026-12-05
 
 ### Added
