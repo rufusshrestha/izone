@@ -691,7 +691,7 @@
       "type": "stat",
       "id": 8,
       "title": "Grid",
-      "description": "Below zero (green): selling to the grid. Above zero: buying from it.",
+      "description": "Below zero (green): exporting to the grid. Above zero: importing from it.",
       "gridPos": {
         "x": 21,
         "y": 0,
@@ -782,7 +782,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT 'Solar' AS name, sum(pv_w) / 12000 AS kwh FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz') UNION ALL SELECT 'Home use', sum(load_w) / 12000 FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz') UNION ALL SELECT 'Bought', sum(import_w) / 12000 FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz') UNION ALL SELECT 'Sold', sum(export_w) / 12000 FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz')"
+          "rawSql": "SELECT 'Solar' AS name, sum(pv_w) / 12000 AS kwh FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz') UNION ALL SELECT 'Home use', sum(load_w) / 12000 FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz') UNION ALL SELECT 'Import from grid', sum(import_w) / 12000 FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz') UNION ALL SELECT 'Export to grid', sum(export_w) / 12000 FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz')"
         }
       ],
       "fieldConfig": {
@@ -838,7 +838,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Bought"
+              "options": "Import from grid"
             },
             "properties": [
               {
@@ -853,7 +853,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Sold"
+              "options": "Export to grid"
             },
             "properties": [
               {
@@ -966,7 +966,7 @@
       "type": "gauge",
       "id": 11,
       "title": "Solar used at home",
-      "description": "Share of today's solar used in the house rather than sold.",
+      "description": "Share of today's solar used in the house rather than exported to the grid.",
       "gridPos": {
         "x": 11,
         "y": 5,
@@ -2220,7 +2220,7 @@
       "type": "timeseries",
       "id": 25,
       "title": "Power",
-      "description": "Solar production (shaded), what the house uses, and the grid: above zero buying, below zero selling.",
+      "description": "Solar production (shaded), what the house uses, and the grid: above zero importing from it, below zero exporting to it.",
       "gridPos": {
         "x": 0,
         "y": 57,
@@ -2338,14 +2338,14 @@
       }
     },
     {
-      "type": "barchart",
+      "type": "timeseries",
       "id": 26,
-      "title": "Energy per day",
-      "description": "Per day (midnight to midnight here), from 5-minute averages.",
+      "title": "Energy use per day",
+      "description": "The home's energy use per day: the whole bar is the total, split into what came straight from the solar and what was imported from the grid. The dashed line is the 7-day trend of the total.",
       "gridPos": {
         "x": 0,
         "y": 67,
-        "w": 16,
+        "w": 9,
         "h": 9
       },
       "datasource": {
@@ -2361,30 +2361,42 @@
           },
           "editorMode": "code",
           "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT time, pv_kwh AS \"Solar\", load_kwh AS \"Home use\", import_kwh AS \"Bought\", export_kwh AS \"Sold\" FROM izone_daily($__timeFrom(), $__timeTo(), '$tz') ORDER BY 1"
+          "format": "time_series",
+          "rawSql": "WITH d AS (SELECT time, load_kwh, greatest(load_kwh - import_kwh, 0) AS from_solar, import_kwh, export_kwh FROM izone_daily($__timeFrom()::timestamptz - INTERVAL '7 days', $__timeTo(), '$tz')), t AS (SELECT *, avg(load_kwh) OVER w AS load_t, avg(import_kwh) OVER w AS import_t, avg(export_kwh) OVER w AS export_t FROM d WINDOW w AS (ORDER BY time RANGE BETWEEN INTERVAL '6 days' PRECEDING AND CURRENT ROW)) SELECT greatest(least(time + INTERVAL '12 hours', $__timeTo()::timestamptz), $__timeFrom()::timestamptz) AS time, from_solar AS \"From solar\", import_kwh AS \"Import from grid\", load_t AS \"Home use (7-day trend)\" FROM t WHERE time >= time_bucket(INTERVAL '1 day', $__timeFrom()::timestamptz, '$tz') ORDER BY 1"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "kwatth",
-          "decimals": 1,
-          "min": 0,
           "color": {
-            "mode": "palette-classic"
+            "mode": "fixed",
+            "fixedColor": "#8a8984"
           },
           "custom": {
-            "fillOpacity": 90,
-            "lineWidth": 0,
+            "drawStyle": "bars",
+            "lineWidth": 2,
+            "fillOpacity": 85,
             "gradientMode": "none",
-            "axisBorderShow": false
-          }
+            "showPoints": "auto",
+            "lineInterpolation": "smooth",
+            "spanNulls": true,
+            "axisBorderShow": false,
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "barAlignment": 0,
+            "barWidthFactor": 0.6
+          },
+          "decimals": 1,
+          "min": 0
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "Solar"
+              "options": "From solar"
             },
             "properties": [
               {
@@ -2399,22 +2411,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Home use"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#3987e5"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Bought"
+              "options": "Import from grid"
             },
             "properties": [
               {
@@ -2429,7 +2426,140 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Sold"
+              "options": "Home use (7-day trend)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#3987e5"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 3
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 27,
+      "title": "Grid per day",
+      "description": "Energy imported from the grid (above the line) and solar exported to it (below), per day, with 7-day trends.",
+      "gridPos": {
+        "x": 9,
+        "y": 67,
+        "w": 9,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH d AS (SELECT time, load_kwh, greatest(load_kwh - import_kwh, 0) AS from_solar, import_kwh, export_kwh FROM izone_daily($__timeFrom()::timestamptz - INTERVAL '7 days', $__timeTo(), '$tz')), t AS (SELECT *, avg(load_kwh) OVER w AS load_t, avg(import_kwh) OVER w AS import_t, avg(export_kwh) OVER w AS export_t FROM d WINDOW w AS (ORDER BY time RANGE BETWEEN INTERVAL '6 days' PRECEDING AND CURRENT ROW)) SELECT greatest(least(time + INTERVAL '12 hours', $__timeTo()::timestamptz), $__timeFrom()::timestamptz) AS time, import_kwh AS \"Import from grid\", export_kwh AS \"Export to grid\", import_t AS \"Import (7-day trend)\", export_t AS \"Export (7-day trend)\" FROM t WHERE time >= time_bucket(INTERVAL '1 day', $__timeFrom()::timestamptz, '$tz') ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "kwatth",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8a8984"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 2,
+            "fillOpacity": 85,
+            "gradientMode": "none",
+            "showPoints": "auto",
+            "lineInterpolation": "smooth",
+            "spanNulls": true,
+            "axisBorderShow": false,
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "barAlignment": 0,
+            "barWidthFactor": 0.6
+          },
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Import from grid"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#199e70"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Export to grid"
             },
             "properties": [
               {
@@ -2440,26 +2570,135 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Import (7-day trend)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#199e70"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 3
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Export (7-day trend)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#c98500"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 3
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Export to grid"
+            },
+            "properties": [
+              {
+                "id": "custom.transform",
+                "value": "negative-Y"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Export (7-day trend)"
+            },
+            "properties": [
+              {
+                "id": "custom.transform",
+                "value": "negative-Y"
+              }
+            ]
           }
         ]
       },
       "options": {
-        "xField": "time",
-        "orientation": "vertical",
-        "groupWidth": 0.75,
-        "barWidth": 0.9,
-        "barRadius": 0.15,
-        "showValue": "never",
-        "stacking": "none",
-        "xTickLabelRotation": 0,
-        "xTickLabelSpacing": 100,
         "legend": {
           "showLegend": true,
           "displayMode": "list",
           "placement": "bottom",
-          "calcs": [
-            "sum"
-          ]
+          "calcs": []
         },
         "tooltip": {
           "mode": "multi",
@@ -2469,13 +2708,13 @@
     },
     {
       "type": "barchart",
-      "id": 27,
+      "id": 28,
       "title": "Aircon hours per day",
       "description": "",
       "gridPos": {
-        "x": 16,
+        "x": 18,
         "y": 67,
-        "w": 8,
+        "w": 6,
         "h": 9
       },
       "datasource": {
@@ -2556,7 +2795,7 @@
       "type": "row",
       "title": "Efficiency",
       "collapsed": false,
-      "id": 28,
+      "id": 29,
       "gridPos": {
         "x": 0,
         "y": 76,
@@ -2567,7 +2806,7 @@
     },
     {
       "type": "timeseries",
-      "id": 29,
+      "id": 30,
       "title": "Aircon efficiency",
       "description": "Estimated. How many degrees the aircon held the house away from the outside temperature, for how long, per kWh (e.g. 10 °C below outside for 5 hours on 10 kWh = 5). Higher is better. Aircon energy is the home's use above its average while the aircon was off that day. Days with under half an hour or 0.5 kWh of running are left out.",
       "gridPos": {
@@ -2780,7 +3019,7 @@
     },
     {
       "type": "timeseries",
-      "id": 30,
+      "id": 31,
       "title": "Aircon energy (estimated)",
       "description": "Estimated aircon energy per day: the home's use above its average while the aircon was off that day (or the previous week's, on days it barely stopped). The dashed line is the 7-day trend of the total.",
       "gridPos": {
@@ -2961,9 +3200,9 @@
     },
     {
       "type": "timeseries",
-      "id": 31,
+      "id": 32,
       "title": "Energy efficiency",
-      "description": "Self-sufficiency: share of the home's energy that didn't come from the grid. Solar used at home: share of the solar used in the house rather than sold. Higher is better for both.",
+      "description": "Self-sufficiency: share of the home's energy that didn't come from the grid. Solar used at home: share of the solar used in the house rather than exported to the grid. Higher is better for both.",
       "gridPos": {
         "x": 0,
         "y": 86,
@@ -3175,7 +3414,7 @@
     },
     {
       "type": "timeseries",
-      "id": 32,
+      "id": 33,
       "title": "Coil temperature difference",
       "description": "Measured. How much colder (cooling) or warmer (heating) the air from the vents is than the room while running. A difference that shrinks over weeks can mean a dirty filter or the system losing performance.",
       "gridPos": {
@@ -3390,7 +3629,7 @@
       "type": "row",
       "title": "Weather",
       "collapsed": false,
-      "id": 33,
+      "id": 34,
       "gridPos": {
         "x": 0,
         "y": 95,
@@ -3401,7 +3640,7 @@
     },
     {
       "type": "timeseries",
-      "id": 34,
+      "id": 35,
       "title": "UV index",
       "description": "Coloured by the UV index categories: green low, yellow moderate, orange high, red very high, violet extreme.",
       "gridPos": {
@@ -3515,7 +3754,7 @@
     },
     {
       "type": "timeseries",
-      "id": 35,
+      "id": 36,
       "title": "Humidity",
       "description": "",
       "gridPos": {
@@ -3585,169 +3824,168 @@
     {
       "type": "row",
       "title": "Each zone",
-      "collapsed": true,
-      "id": 36,
+      "collapsed": false,
+      "id": 37,
       "gridPos": {
         "x": 0,
         "y": 103,
         "w": 24,
         "h": 1
       },
-      "panels": [
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "id": 38,
+      "title": "${zone:text}",
+      "description": "This zone's temperature (coloured by temperature) and its setpoint (dashed).",
+      "gridPos": {
+        "x": 0,
+        "y": 104,
+        "w": 8,
+        "h": 7
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
         {
-          "type": "timeseries",
-          "id": 37,
-          "title": "${zone:text}",
-          "description": "This zone's temperature (coloured by temperature) and its setpoint (dashed).",
-          "gridPos": {
-            "x": 0,
-            "y": 104,
-            "w": 8,
-            "h": 7
-          },
+          "refId": "A",
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "izone-metrics"
           },
-          "targets": [
-            {
-              "refId": "A",
-              "datasource": {
-                "type": "grafana-postgresql-datasource",
-                "uid": "izone-metrics"
-              },
-              "editorMode": "code",
-              "rawQuery": true,
-              "format": "time_series",
-              "rawSql": "SELECT time, temp AS \"Temperature\", setpoint AS \"Setpoint\" FROM izone_zone_series($__timeFrom(), $__timeTo(), $__interval_ms / 1000.0) WHERE zone = $zone ORDER BY 1"
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, temp AS \"Temperature\", setpoint AS \"Setpoint\" FROM izone_zone_series($__timeFrom(), $__timeTo(), $__interval_ms / 1000.0) WHERE zone = $zone ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8a8984"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 15,
+            "gradientMode": "opacity",
+            "showPoints": "auto",
+            "lineInterpolation": "smooth",
+            "spanNulls": true,
+            "axisBorderShow": false,
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
             }
-          ],
-          "fieldConfig": {
-            "defaults": {
-              "unit": "celsius",
-              "color": {
-                "mode": "fixed",
-                "fixedColor": "#8a8984"
-              },
-              "custom": {
-                "drawStyle": "line",
-                "lineWidth": 2,
-                "fillOpacity": 15,
-                "gradientMode": "opacity",
-                "showPoints": "auto",
-                "lineInterpolation": "smooth",
-                "spanNulls": true,
-                "axisBorderShow": false,
-                "axisSoftMin": null,
-                "stacking": {
-                  "mode": "none",
-                  "group": "A"
-                }
-              }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Temperature"
             },
-            "overrides": [
+            "properties": [
               {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Temperature"
-                },
-                "properties": [
-                  {
-                    "id": "color",
-                    "value": {
-                      "mode": "thresholds"
-                    }
-                  },
-                  {
-                    "id": "thresholds",
-                    "value": {
-                      "mode": "absolute",
-                      "steps": [
-                        {
-                          "color": "#86b6ef",
-                          "value": null
-                        },
-                        {
-                          "color": "#3987e5",
-                          "value": 17
-                        },
-                        {
-                          "color": "#256abf",
-                          "value": 19
-                        },
-                        {
-                          "color": "#6b6a65",
-                          "value": 21
-                        },
-                        {
-                          "color": "#b04848",
-                          "value": 24
-                        },
-                        {
-                          "color": "#d05a5a",
-                          "value": 26
-                        },
-                        {
-                          "color": "#e66767",
-                          "value": 28
-                        }
-                      ]
-                    }
-                  },
-                  {
-                    "id": "custom.gradientMode",
-                    "value": "scheme"
-                  }
-                ]
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
               },
               {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Setpoint"
-                },
-                "properties": [
-                  {
-                    "id": "color",
-                    "value": {
-                      "mode": "fixed",
-                      "fixedColor": "#8a8984"
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#86b6ef",
+                      "value": null
+                    },
+                    {
+                      "color": "#3987e5",
+                      "value": 17
+                    },
+                    {
+                      "color": "#256abf",
+                      "value": 19
+                    },
+                    {
+                      "color": "#6b6a65",
+                      "value": 21
+                    },
+                    {
+                      "color": "#b04848",
+                      "value": 24
+                    },
+                    {
+                      "color": "#d05a5a",
+                      "value": 26
+                    },
+                    {
+                      "color": "#e66767",
+                      "value": 28
                     }
-                  },
-                  {
-                    "id": "custom.lineStyle",
-                    "value": {
-                      "fill": "dash",
-                      "dash": [
-                        8,
-                        6
-                      ]
-                    }
-                  },
-                  {
-                    "id": "custom.fillOpacity",
-                    "value": 0
-                  }
-                ]
+                  ]
+                }
+              },
+              {
+                "id": "custom.gradientMode",
+                "value": "scheme"
               }
             ]
           },
-          "options": {
-            "legend": {
-              "showLegend": true,
-              "displayMode": "list",
-              "placement": "bottom",
-              "calcs": []
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Setpoint"
             },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
-            }
-          },
-          "repeat": "zone",
-          "repeatDirection": "h",
-          "maxPerRow": 3
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8a8984"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
         }
-      ]
+      },
+      "repeat": "zone",
+      "repeatDirection": "h",
+      "maxPerRow": 3
     }
   ]
 }

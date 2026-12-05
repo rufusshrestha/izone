@@ -718,7 +718,7 @@ Two dashboards come with izone (folder **iZone** in Grafana; the first is Grafan
 - **iZone:**
   - **Now:** inside, outside, aircon mode, setpoint, fan, solar, home use and grid, each with a
     sparkline of the time range.
-  - **Today:** energy (solar, home use, bought, sold), self-sufficiency, how much solar was used
+  - **Today:** energy (solar, home use, import from grid, export to grid), self-sufficiency, how much solar was used
     at home, aircon hours, and the warmest and coolest zones with the difference between them
     (green within 2 °C, amber 2–4 °C, red over 4 °C).
   - **Comfort:** every zone's temperature now, beside all zones and outside over time; the
@@ -726,7 +726,11 @@ Two dashboards come with izone (folder **iZone** in Grafana; the first is Grafan
     zone), with each zone's share of the running time, so you can see which rooms drove the
     aircon most; each zone's damper setting (Auto, Open, Closed…) over time.
   - **Temperatures:** the controller (temperature, setpoint, supply air); outside and feels-like.
-  - **Energy:** solar, home use and grid power; energy and aircon hours per day.
+  - **Energy:** solar, home use and grid power; then per day, each with a 7-day trend (dashed):
+    - *Energy use per day*: the home's total use as one bar, split into what came straight from
+      the solar and what was imported from the grid.
+    - *Grid per day*: imported from the grid (above the line) and exported to it (below).
+    - *Aircon hours per day*.
   - **Efficiency:** per day, each with its 7-day trend (dashed) on the same chart:
     - *Aircon efficiency* (estimated): how far the aircon held the house from the outside
       temperature, for how long, per kWh (°C·h/kWh; 10 °C below outside for 5 hours on 10 kWh is
@@ -737,13 +741,13 @@ Two dashboards come with izone (folder **iZone** in Grafana; the first is Grafan
     - *Coil temperature difference* (measured): how much colder or warmer the vent air is than the
       room while running. If it shrinks over weeks, check the filter.
   - **Weather:** UV index and humidity.
-  - **Each zone** (collapsed at the end): a chart per zone with its temperature and setpoint.
+  - **Each zone** (at the end): a chart per zone with its temperature and setpoint.
 - **iZone service:** uptime, requests, failed requests, response time, memory and errors at a
   glance; requests per minute by result, response times, CPU and memory over time; the changes
   sent to the aircon, errors, and the automation switch.
 
-Colours mean the same thing everywhere. Solar is orange, home use blue, the grid aqua and energy
-sold yellow. Temperatures use one scale: blue is cool, grey comfortable (21–24 °C), red warm.
+Colours mean the same thing everywhere. Solar is orange, home use blue, import from the grid aqua
+and export to the grid yellow. Temperatures use one scale: blue is cool, grey comfortable (21–24 °C), red warm.
 UV uses the standard UV index colours, and green, amber and red only mean good, warning and bad.
 
 The web UI's **Dashboard** button (chart icon, top right) opens the iZone dashboard. It's shown
@@ -770,7 +774,10 @@ not by copying the folder while the database runs.
 
 `izone web` also keeps the last 30 minutes of readings in memory (it doesn't need the database),
 for trends such as "is this zone cooling, and how fast?" that the automation will use.
-`/api/history` shows each series' latest value and its 15-minute trend per hour.
+`/api/history` shows each series' latest value and its 15-minute trend per hour. Each zone card in
+the web UI shows its trend under the temperature: **↓ 1.2°/h** cooling, **↑ 0.6°/h** warming,
+**→ steady** (under 0.2 °C an hour either way). It appears about 5 minutes after `izone web`
+starts, once there are enough readings.
 
 ### Automation switch
 

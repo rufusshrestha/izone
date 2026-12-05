@@ -274,6 +274,10 @@ label.field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); fon
 .zone-temp { font-size: 38px; font-weight: 300; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; }
 .zone-temp sup { font-size: 16px; color: var(--muted); vertical-align: top; position: relative; top: 4px; }
 .zone-temp.none { color: var(--faint); font-size: 30px; }
+/* Trend under a zone's temperature: arrow coloured by direction (cooling blue, warming orange), text in ink. */
+.zone-trend { margin-top: 6px; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.zone-trend b { font-weight: 700; margin-right: 3px; }
+.zone-trend.down b { color: var(--cool); } .zone-trend.up b { color: var(--heat); } .zone-trend.steady b { color: var(--faint); }
 .zone .alerts { display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* ---------- Schedules ---------- */
@@ -625,8 +629,24 @@ function limits() {
    Data loading
    ============================================================ */
 async function loadClimate() {
-  const [system, zones] = await Promise.all([api("GET", "system"), api("GET", "zones"), loadAutomation()]);
+  const [system, zones] = await Promise.all([api("GET", "system"), api("GET", "zones"), loadAutomation(), loadHistory()]);
   state.system = system; state.zones = zones;
+}
+/* Zone trends (from izone web's last 30 minutes of readings). A failure only hides the trends. */
+async function loadHistory() {
+  try { state.history = await api("GET", "history", undefined, undefined, true); } catch (e) {}
+}
+/* "↓ 1.2°/h" under a zone's temperature; nothing until there are enough readings (about 5 minutes). */
+const TREND_STEADY = 0.2; // °C per hour: less than this either way counts as steady
+function zoneTrend(index) {
+  const t = state.history?.zones?.[index]?.trend_per_hour;
+  if (t === null || t === undefined) return "";
+  const mins = state.history.window_minutes || 15;
+  if (Math.abs(t) < TREND_STEADY)
+    return `<div class="zone-trend steady" title="Steady over the last ${mins} minutes"><b>→</b>steady</div>`;
+  const dir = t < 0 ? "down" : "up";
+  const what = t < 0 ? "Cooling" : "Warming";
+  return `<div class="zone-trend ${dir}" title="${what} by ${Math.abs(t).toFixed(1)} °C per hour (last ${mins} minutes)"><b>${t < 0 ? "↓" : "↑"}</b>${Math.abs(t).toFixed(1)}°/h</div>`;
 }
 /* The master switch: it never affects data gathering. A failure here never blocks the controls. */
 async function loadAutomation() {
@@ -1106,7 +1126,7 @@ function zoneCard(z) {
       <button class="icon-btn" data-action="zone-more" data-zone="${z.Index}" aria-label="More options for ${esc(prettyName(z.Name))}">${icon("more")}</button>
     </div>
     <div class="zone-mid">
-      ${hasSensor ? `<div class="zone-temp">${(z.Temp / 100).toFixed(1)}<sup>°</sup></div>` : `<div class="zone-temp none">—</div>`}
+      ${hasSensor ? `<div><div class="zone-temp">${(z.Temp / 100).toFixed(1)}<sup>°</sup></div>${zoneTrend(z.Index)}</div>` : `<div class="zone-temp none">—</div>`}
       ${hasSensor ? `<div class="stepper small ${pending["z" + z.Index] !== undefined ? "pending" : ""}" title="${climate ? "Target temperature" : "Target (used in Climate mode)"}" style="${climate ? "" : "opacity:.6"}">
         <button data-action="zone-sp" data-zone="${z.Index}" data-delta="-0.5" aria-label="Lower ${esc(prettyName(z.Name))} target" ${sp <= lo ? "disabled" : ""}>−</button>
         <div class="val">${sp.toFixed(1)}°</div>

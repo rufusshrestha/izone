@@ -5,7 +5,7 @@
 # Edit this, then run `just dashboards` (or `python3 contrib/grafana/dashboards.py`); Grafana picks
 # up the new JSON within a minute. Python 3 only, no packages.
 #
-# Colours: identities are fixed (solar orange, home use blue, grid aqua, sold yellow); temperature
+# Colours: identities are fixed (solar orange, home use blue, import from grid aqua, export to grid yellow); temperature
 # is one diverging scale everywhere (blue cool, grey comfortable 21-24 °C, red warm); UV uses the
 # WHO categories; green/amber/red only mean good/warning/bad.
 import json, os, sys
@@ -30,6 +30,9 @@ ERRORS = steps((None, GOOD), (1, WARNING), (5, CRITICAL))   # lower is better
 
 STEP = "$__interval_ms / 1000.0"
 RANGE = f"$__timeFrom(), $__timeTo(), {STEP}"
+# Daily values at the day's midday, kept inside the range shown (a day's midnight is often outside
+# a short range, e.g. the last 12 hours).
+DAY_POINT = "greatest(least(time + INTERVAL '12 hours', $__timeTo()::timestamptz), $__timeFrom()::timestamptz)"
 # Weather comes every 10 minutes: start an hour early so a short range still has a line and a value.
 WEATHER_RANGE = f"$__timeFrom()::timestamptz - INTERVAL '1 hour', $__timeTo(), {STEP}"
 TODAY = "time_bucket(INTERVAL '1 day', now(), '$tz')"
@@ -208,19 +211,19 @@ P.append(stat(g, "Home use", f"SELECT time, load_w FROM izone_solar_series({RANG
               desc="What the house is using, aircon included."))
 P.append(stat(g, "Grid", f"SELECT time, grid_w FROM izone_solar_series({RANGE})", "watt", decimals=1,
               thresholds=steps((None, GOOD), (0, GRID)),
-              desc="Below zero (green): selling to the grid. Above zero: buying from it."))
+              desc="Below zero (green): exporting to the grid. Above zero: importing from it."))
 # --- Today ----------------------------------------------------------------------------------------
 P.append(bargauge(g, "Today", f"SELECT 'Solar' AS name, sum(pv_w) / 12000 AS kwh FROM solar_5m WHERE bucket >= {TODAY} "
                   f"UNION ALL SELECT 'Home use', sum(load_w) / 12000 FROM solar_5m WHERE bucket >= {TODAY} "
-                  f"UNION ALL SELECT 'Bought', sum(import_w) / 12000 FROM solar_5m WHERE bucket >= {TODAY} "
-                  f"UNION ALL SELECT 'Sold', sum(export_w) / 12000 FROM solar_5m WHERE bucket >= {TODAY}",
+                  f"UNION ALL SELECT 'Import from grid', sum(import_w) / 12000 FROM solar_5m WHERE bucket >= {TODAY} "
+                  f"UNION ALL SELECT 'Export to grid', sum(export_w) / 12000 FROM solar_5m WHERE bucket >= {TODAY}",
                   "kwatth", w=7, h=6, mode="basic", min_=0,
-                  overrides=[color_of("Solar", SOLAR), color_of("Home use", HOME), color_of("Bought", GRID), color_of("Sold", SOLD)],
+                  overrides=[color_of("Solar", SOLAR), color_of("Home use", HOME), color_of("Import from grid", GRID), color_of("Export to grid", SOLD)],
                   desc="Energy since midnight, from 5-minute averages."))
 P.append(gauge(g, "Self-sufficiency today", f"SELECT 100 * (1 - sum(import_w) / nullif(sum(load_w), 0)) FROM solar_5m WHERE bucket >= {TODAY}",
                "percent", SHARE, desc="Share of the home's energy today that didn't come from the grid."))
 P.append(gauge(g, "Solar used at home", f"SELECT 100 * (1 - sum(export_w) / nullif(sum(pv_w), 0)) FROM solar_5m WHERE bucket >= {TODAY}",
-               "percent", SHARE, desc="Share of today's solar used in the house rather than sold."))
+               "percent", SHARE, desc="Share of today's solar used in the house rather than exported to the grid."))
 P.append(stat(g, "Aircon today", f"SELECT sum(on_fraction) / 12 AS hours FROM system_5m WHERE bucket >= {TODAY}", "h",
               w=3, h=6, spark=False, fmt="table", desc="Hours the aircon has run since midnight."))
 # Warmest vs coolest: names in the series names (time_series format splits by "metric"), so the
@@ -290,20 +293,48 @@ P.append(g.row("Energy"))
 P.append(timeseries(g, "Power", [target(f"SELECT time, pv_w AS \"Solar\", load_w AS \"Home use\", grid_w AS \"Grid\" FROM izone_solar_series({RANGE})")],
     "watt", w=24, h=10, decimals=1, color={"mode": "fixed", "fixedColor": NEUTRAL},
     overrides=[color_of("Solar", SOLAR, fill=25), color_of("Home use", HOME), color_of("Grid", GRID, fill=12)],
-    desc="Solar production (shaded), what the house uses, and the grid: above zero buying, below zero selling."))
+    desc="Solar production (shaded), what the house uses, and the grid: above zero importing from it, below zero exporting to it."))
 P[-1]["fieldConfig"]["defaults"]["custom"]["gradientMode"] = "opacity"
-P.append(barchart(g, "Energy per day",
-    "SELECT time, pv_kwh AS \"Solar\", load_kwh AS \"Home use\", import_kwh AS \"Bought\", export_kwh AS \"Sold\" "
-    "FROM izone_daily($__timeFrom(), $__timeTo(), '$tz') ORDER BY 1", "kwatth",
-    [color_of("Solar", SOLAR), color_of("Home use", HOME), color_of("Bought", GRID), color_of("Sold", SOLD)], w=16, h=9,
-    desc="Per day (midnight to midnight here), from 5-minute averages."))
+def daily(g, title, sql, unit, bars, trends, desc, w=12, h=9, stack=False, below=(), min_=None):
+    """Bars per day (stacked when `stack`) and dashed 7-day trend lines, on one axis. `below`:
+    series drawn below the axis (their values stay positive in the tooltip)."""
+    overrides = [color_of(label, color) for label, color in bars]
+    for label, color in trends:
+        o = color_of(label, color, dashed=True, width=3)
+        o["properties"] += [{"id": "custom.drawStyle", "value": "line"}, {"id": "custom.fillOpacity", "value": 0},
+                            {"id": "custom.showPoints", "value": "never"}, {"id": "custom.stacking", "value": {"mode": "none", "group": "A"}}]
+        overrides.append(o)
+    for label in below:
+        overrides.append({"matcher": {"id": "byName", "options": label}, "properties": [{"id": "custom.transform", "value": "negative-Y"}]})
+    p = timeseries(g, title, [target(sql)], unit, w=w, h=h, decimals=1, bars=True, stack=stack, min_=min_,
+                   color={"mode": "fixed", "fixedColor": NEUTRAL}, overrides=overrides, desc=desc)
+    p["fieldConfig"]["defaults"]["custom"].update({"barAlignment": 0, "barWidthFactor": 0.6})
+    p["options"]["tooltip"]["sort"] = "none"
+    return p
+
+# Per day with 7-day trends: the week before the range is read too, so the first days' trends are full.
+DAILY = ("WITH d AS (SELECT time, load_kwh, greatest(load_kwh - import_kwh, 0) AS from_solar, import_kwh, export_kwh "
+         "FROM izone_daily($__timeFrom()::timestamptz - INTERVAL '7 days', $__timeTo(), '$tz')), "
+         "t AS (SELECT *, avg(load_kwh) OVER w AS load_t, avg(import_kwh) OVER w AS import_t, avg(export_kwh) OVER w AS export_t "
+         "FROM d WINDOW w AS (ORDER BY time RANGE BETWEEN INTERVAL '6 days' PRECEDING AND CURRENT ROW)) ")
+DAILY_RANGE = "FROM t WHERE time >= time_bucket(INTERVAL '1 day', $__timeFrom()::timestamptz, '$tz') ORDER BY 1"
+P.append(daily(g, "Energy use per day",
+    DAILY + f"SELECT {DAY_POINT} AS time, from_solar AS \"From solar\", import_kwh AS \"Import from grid\", "
+    f"load_t AS \"Home use (7-day trend)\" {DAILY_RANGE}", "kwatth",
+    bars=[("From solar", SOLAR), ("Import from grid", GRID)], trends=[("Home use (7-day trend)", HOME)], stack=True, w=9, min_=0,
+    desc="The home's energy use per day: the whole bar is the total, split into what came straight from the solar "
+         "and what was imported from the grid. The dashed line is the 7-day trend of the total."))
+P.append(daily(g, "Grid per day",
+    DAILY + f"SELECT {DAY_POINT} AS time, import_kwh AS \"Import from grid\", export_kwh AS \"Export to grid\", "
+    f"import_t AS \"Import (7-day trend)\", export_t AS \"Export (7-day trend)\" {DAILY_RANGE}", "kwatth",
+    bars=[("Import from grid", GRID), ("Export to grid", SOLD)], trends=[("Import (7-day trend)", GRID), ("Export (7-day trend)", SOLD)],
+    below=("Export to grid", "Export (7-day trend)"), w=9,
+    desc="Energy imported from the grid (above the line) and solar exported to it (below), per day, with 7-day trends."))
 P.append(barchart(g, "Aircon hours per day", "SELECT time, ac_hours AS \"Hours on\" FROM izone_daily($__timeFrom(), $__timeTo(), '$tz') ORDER BY 1",
-    "h", [color_of("Hours on", BLUE)], w=8, h=9))
+    "h", [color_of("Hours on", BLUE)], w=6, h=9))
 # --- Efficiency: daily bars, each with its 7-day trend (dashed line, same colour, same axis) -------
 EFF = "FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz')"
-# Each day's dot at its midday, kept inside the range shown (a day's midnight is often outside a
-# short range, e.g. the last 12 hours).
-DAY_POINT = "greatest(least(time + INTERVAL '12 hours', $__timeTo()::timestamptz), $__timeFrom()::timestamptz)"
+
 
 NEEDS_BASELINE = "No estimate yet: izone needs to see the aircon off for an hour to learn the home's use without it"
 
@@ -351,7 +382,7 @@ P.append(with_trend(g, "Aircon energy (estimated)", [("cooling_kwh", None, "Cool
 P.append(with_trend(g, "Energy efficiency", [("self_sufficiency", "self_sufficiency_trend", "Self-sufficiency", BLUE),
                                              ("solar_used", "solar_used_trend", "Solar used at home", ORANGE)],
     "percent", "Self-sufficiency: share of the home's energy that didn't come from the grid. Solar used at home: share of the "
-    "solar used in the house rather than sold. Higher is better for both.", min_=0, max_=100))
+    "solar used in the house rather than exported to the grid. Higher is better for both.", min_=0, max_=100))
 P.append(with_trend(g, "Coil temperature difference", [("cooling_delta", "cooling_delta_trend", "Cooling", BLUE),
                                                        ("heating_delta", "heating_delta_trend", "Heating", ORANGE)],
     "celsius", "Measured. How much colder (cooling) or warmer (heating) the air from the vents is than the room while "
@@ -364,15 +395,15 @@ P.append(timeseries(g, "UV index", [target(f"SELECT time, uv AS \"UV\" FROM izon
     desc="Coloured by the UV index categories: green low, yellow moderate, orange high, red very high, violet extreme."))
 P.append(timeseries(g, "Humidity", [target(f"SELECT time, humidity AS \"Humidity\" FROM izone_weather_series({WEATHER_RANGE})")],
     "percent", w=12, h=7, decimals=0, min_=0, max_=100, legend=False, fill=20, color={"mode": "fixed", "fixedColor": BLUE}))
-# --- Each zone (collapsed) ------------------------------------------------------------------------
-zones_row = g.row("Each zone", collapsed=True)
+# --- Each zone (open) ------------------------------------------------------------------------
+zones_row = g.row("Each zone")
 zp = timeseries(g, "${zone:text}", [target(f"SELECT time, temp AS \"Temperature\", setpoint AS \"Setpoint\" FROM izone_zone_series({RANGE}) WHERE zone = $zone ORDER BY 1")],
     "celsius", w=8, h=7, color={"mode": "fixed", "fixedColor": NEUTRAL}, fill=15,
     overrides=[scheme("Temperature", TEMP), color_of("Setpoint", NEUTRAL, dashed=True, fill=0)],
     desc="This zone's temperature (coloured by temperature) and its setpoint (dashed).")
 zp.update({"repeat": "zone", "repeatDirection": "h", "maxPerRow": 3})
-zones_row["panels"].append(zp)
 P.append(zones_row)
+P.append(zp)
 home = dashboard("izone", "iZone", "Climate, zones, solar and energy, recorded by izone web.", P, [TZ_VAR, ZONE_VAR],
                  [link("iZone service", "izone-service", "bolt")])
 

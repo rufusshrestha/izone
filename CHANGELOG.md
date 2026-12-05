@@ -5,6 +5,20 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.10.0] - 2026-12-05
+
+### Added
+- Zone cards in the web UI show each zone's trend under its temperature: ↓ cooling or ↑ warming
+  in °C per hour, or → steady (under 0.2 °C an hour), from the last 15 minutes of readings.
+  Nothing is shown until there are enough readings (about 5 minutes after `izone web` starts).
+
+### Changed
+- "Energy per day" is replaced by two charts, each with 7-day trends: **Energy use per day** (the
+  home's total use as one bar, split into from solar and imported from the grid) and **Grid per
+  day** (import above the line, export below).
+- "Bought" and "Sold" are now "Import from grid" and "Export to grid".
+- The **Each zone** section is open by default (still at the end).
+
 ## [1.9.1] - 2026-12-05
 
 ### Fixed
