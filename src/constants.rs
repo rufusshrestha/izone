@@ -70,14 +70,14 @@ pub fn weather_location_setting() -> Option<(String, String)> {
 }
 
 /// What to tell someone when no controller address is known.
-const NO_CONTROLLER: &str = "No iZone controller was found on your network. Set its address with \
+pub(crate) const NO_CONTROLLER: &str = "No iZone controller was found on your network. Set its address with \
 izone_ip = \"http://<controller address>\" in ~/.config/izone/config.toml, or the IZONE_IP environment variable \
 (izone discover looks for it).";
 
 /// The address set by IZONE_IP or `izone_ip` in the config file in use (None if neither sets
 /// one), and that config file (where a found address is saved). There's no built-in default.
 /// An invalid IZONE_IP or config file stops the program: guessing could reach the wrong device.
-fn configured() -> (Option<String>, Option<PathBuf>) {
+pub(crate) fn configured() -> (Option<String>, Option<PathBuf>) {
     if let Ok(raw) = std::env::var("IZONE_IP") {
         let url = normalise_ip(&raw).unwrap_or_else(|| {
             eprintln!("Error: invalid IZONE_IP environment variable: {:?}", raw);
@@ -103,20 +103,25 @@ pub fn configured_controller() -> Option<String> {
     configured().0
 }
 
-/// Save the controller's address: added to the top of the config file in use (keeping its
-/// other settings), or a new ~/.config/izone/config.toml. Returns where it was saved.
-fn save_controller(url: &str, existing: Option<PathBuf>, how: &str) -> Result<PathBuf, String> {
+/// Save the controller's address in the config file in use: replaces its `izone_ip` line, or is
+/// added at the top (keeping the other settings); or a new ~/.config/izone/config.toml.
+pub(crate) fn save_controller(url: &str, existing: Option<PathBuf>, how: &str) -> Result<PathBuf, String> {
     let path = existing
         .or_else(|| dirs::config_dir().map(|p| p.join("izone").join("config.toml")))
         .ok_or("could not find the user config directory")?;
-    let line = format!("# {} by izone. Change it if your controller moves.\nizone_ip = \"{}\"\n", how, url);
     let old = fs::read_to_string(&path).unwrap_or_default();
-    let text = if old.is_empty() { line } else { format!("{}\n{}", line, old) };
+    let is_setting = |l: &str| l.trim_start().starts_with("izone_ip") && l.contains('=');
+    let text = if old.lines().any(is_setting) {
+        old.lines().map(|l| if is_setting(l) { format!("izone_ip = \"{}\"", url) } else { l.to_string() }).collect::<Vec<_>>().join("\n") + "\n"
+    } else {
+        let line = format!("# {} by izone. Change it if your controller moves.\nizone_ip = \"{}\"\n", how, url);
+        if old.is_empty() { line } else { format!("{}\n{}", line, old) }
+    };
     path.parent().map_or(Ok(()), fs::create_dir_all).and_then(|_| fs::write(&path, text)).map_err(|e| format!("couldn't save it to {}: {}", path.display(), e))?;
     Ok(path)
 }
 
-fn report_found(url: &str, saved: Result<PathBuf, String>) {
+pub(crate) fn report_found(url: &str, saved: Result<PathBuf, String>) {
     use colored::Colorize;
     match saved {
         Ok(path) => eprintln!("{} Found iZone controller at {} {}", "✓".green(), url.bold(), format!("(saved to {})", crate::progress::tidy_path(&path)).dimmed()),
@@ -125,6 +130,11 @@ fn report_found(url: &str, saved: Result<PathBuf, String>) {
 }
 
 static CONTROLLER: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
+
+/// Record the controller's URL (or why there isn't one) for this run, e.g. after setup.
+pub(crate) fn set_controller(result: Result<String, String>) {
+    let _ = CONTROLLER.set(result);
+}
 
 /// The controller's URL (worked out once per run), or why there isn't one. With nothing
 /// configured it's looked for on the network without asking (web server, scripts); the CLI
@@ -145,15 +155,18 @@ fn resolve_quietly() -> Result<String, String> {
 }
 
 /// For CLI commands that talk to the controller, before they print anything. If no address is
-/// configured: at a terminal, search with a spinner and ask for the address if nothing answers;
-/// otherwise search quietly. Exits with an explanation if there's still no address.
+/// configured: at a terminal, run the first-run setup; otherwise search quietly. Exits with an
+/// explanation if there's still no address.
 pub fn ensure_controller_for_cli() {
     use colored::Colorize;
     if CONTROLLER.get().is_none() {
-        let (url, existing) = configured();
+        let (url, _) = configured();
         let result = match url {
             Some(url) => Ok(url),
-            None if crate::progress::interactive() => find_or_ask(existing),
+            None if crate::progress::interactive() => {
+                crate::setup::run(true);
+                return ensure_controller_for_cli(); // setup recorded the outcome
+            }
             None => resolve_quietly(),
         };
         let _ = CONTROLLER.set(result);
@@ -161,42 +174,6 @@ pub fn ensure_controller_for_cli() {
     if let Err(e) = controller() {
         eprintln!("{}", e.red());
         std::process::exit(1);
-    }
-}
-
-/// First run at a terminal: search (with a spinner), else ask. Ends with a blank line so the
-/// command's own output starts cleanly.
-fn find_or_ask(existing: Option<PathBuf>) -> Result<String, String> {
-    use colored::Colorize;
-    let found = crate::progress::spin("Searching for your iZone controller on the network… please wait", || {
-        crate::discover::discover(std::time::Duration::from_secs(2))
-    });
-    if let Some(f) = found.ok().and_then(|v| v.into_iter().next()) {
-        let url = f.url();
-        report_found(&url, save_controller(&url, existing, "Found on the network"));
-        eprintln!();
-        return Ok(url);
-    }
-    eprintln!("{} No iZone controller answered on your network.", "✗".yellow());
-    loop {
-        let answer = ask("Enter the controller's IP address (or press Enter to cancel): ");
-        if answer.is_empty() {
-            return Err(NO_CONTROLLER.to_string());
-        }
-        let Some(url) = normalise_ip(&answer) else {
-            eprintln!("{} That isn't an address. Use the controller's IP address, e.g. from your router's device list.", "✗".yellow());
-            continue;
-        };
-        let reachable = crate::progress::spin(&format!("Checking {}…", url), || reachable(&url));
-        if !reachable && ask(&format!("Couldn't reach {}. Save it anyway? [y/N] ", url)).to_lowercase() != "y" {
-            continue;
-        }
-        match save_controller(&url, existing.clone(), "Entered") {
-            Ok(path) => eprintln!("{} Saved {} {}", "✓".green(), url.bold(), format!("(in {})", crate::progress::tidy_path(&path)).dimmed()),
-            Err(e) => eprintln!("{} Using {} ({})", "✓".green(), url.bold(), e),
-        }
-        eprintln!();
-        return Ok(url);
     }
 }
 
@@ -211,7 +188,7 @@ pub fn ask(question: &str) -> String {
 }
 
 /// Can something at this URL be connected to (port 80 unless given)? A quick check for typos.
-fn reachable(url: &str) -> bool {
+pub(crate) fn reachable(url: &str) -> bool {
     use std::net::ToSocketAddrs;
     let host_port = url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or("");
     let with_port = if host_port.contains(':') { host_port.to_string() } else { format!("{}:80", host_port) };
@@ -224,7 +201,7 @@ fn reachable(url: &str) -> bool {
 
 /// Accept "192.168.1.50", "http://192.168.1.50" or "http://192.168.1.50/":
 /// add http:// if no scheme is given and strip trailing slashes.
-fn normalise_ip(raw: &str) -> Option<String> {
+pub(crate) fn normalise_ip(raw: &str) -> Option<String> {
     let trimmed = raw.trim().trim_end_matches('/');
     if trimmed.is_empty() || trimmed.contains(char::is_whitespace) {
         return None;

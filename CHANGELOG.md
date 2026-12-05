@@ -5,6 +5,20 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.6.2] - 2026-12-05
+
+### Added
+- One-time setup: the first time the CLI runs at a terminal with no controller address set, it
+  finds the controller and solar inverter (with a spinner; up to a couple of seconds each) and
+  asks for the weather location, then runs the command. If a search finds nothing, it asks for
+  the address; every step can be skipped. `izone setup` runs it again any time.
+
+### Changed
+- `izone solar` and `izone weather` no longer search or prompt on every run when they aren't set
+  up; they say to run `izone setup` (or set the address/location directly).
+- `just uninstall` keeps the build output (`target/`), so reinstalling is quick; `just clean`
+  still removes it.
+
 ## [1.6.1] - 2026-12-05
 
 ### Changed

@@ -203,7 +203,7 @@ install dest="":
     fi
 
 # Removes: containers, images, volumes, ~/.config/izone (settings, Settings password),
-# caches, build output and every installed izone command. Keeps data/ (metrics, backups), and .env while
+# caches and every installed izone command. Keeps data/ (metrics, backups), target/ (quick reinstall), and .env while
 # metrics exist (it holds their passwords).
 # Remove everything izone installed, except the metrics
 uninstall:
@@ -225,10 +225,9 @@ uninstall:
     echo "  - the izone containers, their images and volumes (Settings password, saved locations, Grafana's users)"
     echo "  - a local izone-web systemd service left by an older version, if any"
     echo "  - settings and caches: $cfg, $cache, $share"
-    echo "  - the build output (target/)"
     if ((${#bins[@]})); then for b in "${bins[@]}"; do echo "  - the izone command: $b"; done; else echo "  - (no installed izone command found)"; fi
     [[ $keep_env == no ]] && echo "  - .env"
-    echo "It keeps: $data/ (metrics and backups)$([[ $keep_env == yes ]] && echo ", .env (the metrics' passwords)"), and the source code."
+    echo "It keeps: $data/ (metrics and backups)$([[ $keep_env == yes ]] && echo ", .env (the metrics' passwords)"), the source code and the build output (target/, for a quick reinstall)."
     read -rp "Continue? [y/N] " ok
     [[ "$ok" =~ ^[Yy]([Ee][Ss])?$ ]] || { echo "Cancelled. Nothing was removed."; exit 0; }
 
@@ -264,8 +263,7 @@ uninstall:
         if [[ "$ok" =~ ^[Yy]([Ee][Ss])?$ ]]; then sudo rm -f "$b" && echo "✓ removed $b"; else echo "  kept $b"; fi
       fi
     done
-    # 5. Build output and .env.
-    if command -v cargo >/dev/null; then cargo clean --quiet 2>/dev/null && echo "✓ removed target/" || true; fi
+    # 5. .env (the build output in target/ is kept, so reinstalling is quick; just clean removes it).
     if [[ $keep_env == no ]]; then rm -f .env && echo "✓ removed .env"; fi
     echo "✓ Uninstalled. Kept: $data/$([[ $keep_env == yes ]] && echo " and .env")."
 

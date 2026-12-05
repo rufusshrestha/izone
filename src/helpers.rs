@@ -147,6 +147,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("web reset-password", &["izone web reset-password   # forget the Settings password; Settings asks for a new one (asks to confirm)", "izone web reset-password -y"]),
     ("weather", &["izone weather", "izone w --hours 11", "izone weather set-location Sydney", "izone -v weather   # raw JSON"]),
     ("weather set-location", &["izone weather set-location Sydney", "izone weather set-location -33.87,151.21"]),
+    ("setup", &["izone setup             # find the controller and inverter, set the weather location"]),
     ("discover", &["izone discover          # find the controller and the inverter", "izone discover --env    # as .env lines"]),
     ("solar", &["izone solar", "izone solar -w        # refresh every 5 s", "izone pv -w 2", "izone -v solar        # raw JSON"]),
     ("solar set-address", &["izone solar set-address 192.168.1.50   # your inverter's address (izone discover finds it)"]),

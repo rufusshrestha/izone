@@ -666,23 +666,11 @@ pub fn day_label(i: usize, date: &str) -> String {
 
 pub fn show(client: &Client, hours: usize) {
     use colored::Colorize;
-    use std::io::IsTerminal;
     let w = match fetch(client) {
         Ok(w) => w,
-        // First run in a terminal: ask where the system is, then carry on.
-        Err(e) if e.needs_location && std::io::stdin().is_terminal() => {
-            println!("No weather location is set yet. Where is your iZone system?");
-            let place = prompt("Suburb or town: ");
-            if place.is_empty() {
-                eprintln!("Cancelled.");
-                std::process::exit(1);
-            }
-            cli_set_location(client, &place);
-            println!();
-            fetch(client).unwrap_or_else(|e| {
-                eprintln!("{}", format!("Error: {}", e.message).red());
-                std::process::exit(1);
-            })
+        Err(e) if e.needs_location => {
+            eprintln!("The weather location isn't set yet. Run `izone setup`, or: izone weather set-location <suburb or town>");
+            std::process::exit(1);
         }
         Err(e) => {
             eprintln!("{}", format!("Error: {}", e.message).red());
@@ -744,20 +732,64 @@ pub fn show(client: &Client, hours: usize) {
     println!("{}", "Weather data by Open-Meteo.com".dimmed());
 }
 
-pub(crate) fn prompt(question: &str) -> String {
-    use std::io::Write;
-    print!("{}", question);
-    let _ = std::io::stdout().flush();
-    let mut answer = String::new();
-    let _ = std::io::stdin().read_line(&mut answer);
-    answer.trim().to_string()
+/// Setup step: ask for the weather location (Enter keeps the current one, or skips), then pick
+/// from the closest matches.
+pub(crate) fn setup_step(client: &Client) {
+    use colored::Colorize;
+    if turned_off() {
+        eprintln!("{} Weather: {}", "•".cyan(), "turned off (weather_location = \"off\")".dimmed());
+        return;
+    }
+    if let Some(from) = location_locked_by() {
+        eprintln!("{} Weather location: {}", "•".cyan(), format!("set by {}", from).dimmed());
+        return;
+    }
+    let current = load_saved();
+    loop {
+        let question = match &current {
+            Some(l) => format!("Weather location [{}] (Enter to keep): ", l.name),
+            None => "Weather location, suburb or town (Enter to skip): ".to_string(),
+        };
+        let q = crate::constants::ask(&question);
+        if q.is_empty() {
+            match &current {
+                Some(l) => eprintln!("{} Weather location: {}", "✓".green(), l.name.bold()),
+                None => eprintln!("{} Weather location: skipped. Set it later with `izone setup` or `izone weather set-location`.", "•".cyan()),
+            }
+            return;
+        }
+        match crate::progress::spin(&format!("Looking up {}…", q), || search(client, &q)) {
+            Ok(matches) if !matches.is_empty() => {
+                let c = &matches[pick_match(&matches)];
+                match save_choice(c.latitude, c.longitude, &c.name) {
+                    Ok(_) => eprintln!("{} Weather location: {}", "✓".green(), c.label.bold()),
+                    Err(e) => eprintln!("{} Couldn't save the weather location: {}", "✗".yellow(), e),
+                }
+                return;
+            }
+            Ok(_) => eprintln!("{} No place called {:?} was found. Try a nearby suburb or town.", "✗".yellow(), q),
+            Err(e) => eprintln!("{} {}", "✗".yellow(), e),
+        }
+    }
+}
+
+/// Show the matches and let the person pick (the only match, or the first, without a terminal).
+fn pick_match(matches: &[Candidate]) -> usize {
+    use colored::Colorize;
+    if matches.len() == 1 || !crate::progress::interactive() {
+        return 0;
+    }
+    eprintln!("Closest matches:");
+    for (i, c) in matches.iter().enumerate() {
+        eprintln!("  {} {}", format!("{}.", i + 1).bold(), c.label);
+    }
+    crate::setup::choose(matches.len())
 }
 
 /// `izone weather set-location <place | lat,lon>`: in a terminal, pick from the matches;
 /// otherwise the best match is saved.
 pub fn cli_set_location(client: &Client, input: &str) {
     use colored::Colorize;
-    use std::io::IsTerminal;
     let fail = |e: String| -> ! {
         eprintln!("{}", format!("Error: {}", e).red());
         std::process::exit(1);
@@ -769,23 +801,7 @@ pub fn cli_set_location(client: &Client, input: &str) {
     if matches.is_empty() {
         fail(format!("no place called {:?} was found; try a nearby suburb or town, or \"<latitude>,<longitude>\"", input.trim()));
     }
-    let pick = if matches.len() > 1 && std::io::stdin().is_terminal() {
-        println!("Closest matches:");
-        for (i, c) in matches.iter().enumerate() {
-            println!("  {} {}", format!("{}.", i + 1).bold(), c.label);
-        }
-        loop {
-            let a = prompt(&format!("Pick 1-{} [1]: ", matches.len()));
-            match a.parse::<usize>() {
-                _ if a.is_empty() => break 0,
-                Ok(n) if (1..=matches.len()).contains(&n) => break n - 1,
-                _ => println!("Enter a number from 1 to {}, or press Enter for 1.", matches.len()),
-            }
-        }
-    } else {
-        0
-    };
-    let c = &matches[pick];
+    let c = &matches[pick_match(&matches)];
     match save_choice(c.latitude, c.longitude, &c.name) {
         Ok(_) => println!("{} Weather location saved: {}", "✓".green(), c.label),
         Err(e) => fail(e),

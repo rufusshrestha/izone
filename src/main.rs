@@ -15,6 +15,7 @@ mod models;
 mod automation;
 mod discover;
 mod progress;
+mod setup;
 mod metrics;
 mod solar;
 mod weather;
@@ -72,6 +73,8 @@ enum Commands {
     /// Ventilation system control (ventilation|vent)
     #[clap(name = "ventilation", alias = "vent")]
     Ventilation(VentilationArgs),
+    /// Find your iZone controller and solar inverter and set the weather location (runs by itself the first time).
+    Setup,
     /// Find the iZone controller and Fronius inverter on your network.
     Discover {
         #[arg(long, help = "Print what's found as .env lines (IZONE_IP=..., IZONE_SOLAR_IP=...)")]
@@ -804,9 +807,14 @@ fn main() {
 
     let client = api::build_client();
 
-    // Commands that talk to the controller: make sure its address is known before printing
-    // anything (on first run this searches the network, with progress shown at a terminal).
-    if !matches!(cli.command, Commands::Web(_) | Commands::Weather(_) | Commands::Solar(_) | Commands::Discover { .. }) {
+    // First time at a terminal (no controller address configured): a one-time setup finds the
+    // controller and inverter and asks for the weather location, before the command runs.
+    let first_run_ok = !matches!(cli.command, Commands::Web(_) | Commands::Discover { .. } | Commands::Setup);
+    if first_run_ok && progress::interactive() && constants::configured_controller().is_none() {
+        setup::run(true);
+    }
+    // Commands that talk to the controller: make sure its address is known before printing.
+    if !matches!(cli.command, Commands::Web(_) | Commands::Weather(_) | Commands::Solar(_) | Commands::Discover { .. } | Commands::Setup) {
         constants::ensure_controller_for_cli();
     }
 
@@ -823,6 +831,7 @@ fn main() {
             system::turn_off_ac(&client);
         }
         Commands::Discover { env } => discover::cli(env),
+        Commands::Setup => setup::run(false),
         Commands::Solar(args) => match args.action {
             None => solar::show(args.watch),
             Some(SolarAction::SetAddress { address }) => solar::cli_set_address(&address),

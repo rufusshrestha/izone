@@ -287,75 +287,75 @@ fn sentence(e: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
-/// First run: find the inverter (spinner at a terminal) and save it if exactly one answers;
-/// otherwise let the person pick or type the address. Without a terminal, only the search runs.
-/// Returns the base URL, or None if it's still not set.
-fn find_or_ask() -> Option<String> {
+/// Setup step: find the inverter on the network (near the controller's address) and save it if
+/// exactly one answers; let the person pick if several do, or type the address (Enter skips).
+pub(crate) fn setup_step(near: Option<std::net::Ipv4Addr>) {
     use colored::Colorize;
-    let people = crate::progress::interactive();
-    let found = crate::progress::spin("Searching for your Fronius inverter on the network… please wait", || {
-        crate::discover::find_fronius(controller_ip())
-    });
-    let mut pick: Option<String> = None;
-    match found {
-        Ok(list) if list.len() == 1 => {
-            if let Ok(base) = try_connect(&list[0].to_string(), true) {
-                return Some(base);
+    if let Some(from) = locked_by() {
+        eprintln!("{} Solar inverter: {}", "•".cyan(), format!("set by {}", from).dimmed());
+        return;
+    }
+    let current = address().ok().flatten();
+    let found = crate::progress::spin("Searching for your Fronius inverter on the network… please wait", || crate::discover::find_fronius(near));
+    let (list, searched) = match found {
+        Ok(list) => (list, true),
+        Err(e) => {
+            eprintln!("{} Couldn't search for the inverter: {}", "✗".yellow(), e);
+            (Vec::new(), false)
+        }
+    };
+    if let Some(cur) = &current {
+        if let Some(ip) = list.iter().find(|ip| *cur == format!("http://{}", ip)) {
+            eprintln!("{} Fronius inverter at {}", "✓".green(), ip.to_string().bold());
+            return;
+        }
+    }
+    match list.as_slice() {
+        [ip] => {
+            if try_connect(&ip.to_string(), true).is_ok() {
+                return;
             }
         }
-        Ok(list) if !list.is_empty() => {
-            eprintln!("{} Found {} Fronius inverters:", "✓".green(), list.len());
-            for (i, ip) in list.iter().enumerate() {
+        [] => {
+            if searched {
+                eprintln!("{} No Fronius inverter answered on your network (is its Solar API turned on?).", "✗".yellow());
+            }
+            if let Some(cur) = &current {
+                eprintln!("  Keeping {}", cur.split("://").nth(1).unwrap_or(cur));
+                return;
+            }
+        }
+        many => {
+            eprintln!("{} Found {} Fronius inverters:", "✓".green(), many.len());
+            for (i, ip) in many.iter().enumerate() {
                 eprintln!("  {} {}", format!("{}.", i + 1).bold(), ip);
             }
-            if people {
-                loop {
-                    let a = crate::constants::ask(&format!("Pick 1-{} [1]: ", list.len()));
-                    match a.parse::<usize>() {
-                        _ if a.is_empty() => break pick = Some(list[0].to_string()),
-                        Ok(n) if (1..=list.len()).contains(&n) => break pick = Some(list[n - 1].to_string()),
-                        _ => eprintln!("Enter a number from 1 to {}, or press Enter for 1.", list.len()),
-                    }
-                }
+            if try_connect(&many[crate::setup::choose(many.len())].to_string(), false).is_ok() {
+                return;
             }
         }
-        Ok(_) => eprintln!("{} No Fronius inverter answered on your network (is its Solar API turned on?).", "✗".yellow()),
-        Err(e) => eprintln!("{} Couldn't search the network: {}", "✗".yellow(), e),
-    }
-    if let Some(ip) = pick {
-        if let Ok(base) = try_connect(&ip, false) {
-            return Some(base);
-        }
-    }
-    if !people {
-        return None;
     }
     loop {
-        let a = crate::constants::ask("Enter the inverter's IP address (or press Enter to cancel): ");
+        let a = crate::constants::ask("Inverter IP address (Enter to skip): ");
         if a.is_empty() {
-            return None;
+            eprintln!("{} Solar inverter: skipped. Set it later with `izone setup` or `izone solar set-address`.", "•".cyan());
+            return;
         }
-        if let Ok(base) = try_connect(&a, false) {
-            return Some(base);
+        if try_connect(&a, false).is_ok() {
+            return;
         }
     }
 }
 
-/// `izone solar [--watch N]`. Not configured: finds the inverter on the network (or asks).
+/// `izone solar [--watch N]`. Not set up: says how (no searching on every run).
 pub fn show(watch: Option<u64>) {
     use colored::Colorize;
     let base = match address() {
         Ok(Some(a)) => a,
-        Ok(None) if locked_by().is_none() => match find_or_ask() {
-            Some(base) => {
-                eprintln!();
-                base
-            }
-            None => {
-                eprintln!("Solar not configured. Set it with: izone solar set-address <inverter address> (izone discover finds it)");
-                std::process::exit(1);
-            }
-        },
+        Ok(None) if locked_by().is_none() => {
+            eprintln!("Solar isn't set up yet. Run `izone setup` to find your inverter, or: izone solar set-address <address>");
+            std::process::exit(1);
+        }
         Ok(None) => fail("the inverter address isn't set"),
         Err(e) => fail(&e),
     };

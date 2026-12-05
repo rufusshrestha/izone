@@ -64,10 +64,11 @@ just uninstall    # everything izone installed, except the metrics (asks first)
 ```
 
 `just uninstall` removes the Docker containers, images and volumes,
-`~/.config/izone` (settings and the Settings password), caches, the build output and every
+`~/.config/izone` (settings and the Settings password), caches and every
 installed `izone` command (asking before any sudo; a copy owned by a system package is left for
-your package manager). It keeps `data/` (metrics and backups), and `.env` while metrics exist,
-since it holds their passwords.
+your package manager). It keeps `data/` (metrics and backups), `.env` while metrics exist (it
+holds their passwords), and the build output in `target/`, so `just install` afterwards is quick
+(`just clean` removes it).
 
 ### Prerequisites
 
@@ -84,11 +85,20 @@ The iZone CLI supports configuration files for customizing the controller IP add
 2. `./izone.toml` (current directory)
 3. `~/.izone.toml` (home directory)
 
-There is no built-in controller address. If `izone_ip` isn't set (in a config file or `IZONE_IP`),
-the first command that needs the controller looks for it on your network (a broadcast that iZone
-bridges answer, with a spinner while it searches), saves what it finds to your config file, and
-uses that from then on. If nothing answers, it asks for the address (in scripts it says where to
-set it instead). `izone web` on the same computer uses the same config file; in Docker,
+There is no built-in controller address. The first time you run izone at a terminal (with no
+`izone_ip` in a config file and no `IZONE_IP`), a one-time setup finds your iZone controller and
+Fronius inverter on the network and asks for your weather location, then runs your command:
+
+```text
+✓ Found iZone controller at http://192.168.1.50 (saved to ~/.config/izone/config.toml)
+✓ Found Fronius inverter at 192.168.1.60 (producing 9.0 kW; saved)
+Weather location, suburb or town (Enter to skip): Springfield
+✓ Weather location: Springfield, Ipswich, New South Wales, Australia
+```
+
+Each search takes a couple of seconds at most; if nothing answers, it asks for the address, and
+every step can be skipped. `izone setup` runs it again any time. In scripts there's no setup or
+prompt: the controller is looked for quietly, and commands say where to set it if it isn't found. `izone web` on the same computer uses the same config file; in Docker,
 `just up` puts the address in `.env`.
 
 ```bash
@@ -662,8 +672,8 @@ file or the `IZONE_SOLAR_IP` environment variable.
 The same data is available in the terminal:
 
 ```bash
-izone solar                          # first run finds the inverter (asks only if it can't)
-izone solar -w                       # keep refreshing (every 5 s; -w 2 for every 2 s)
+izone solar                          # or the short form: izone pv
+izone pv -w                          # keep refreshing (every 5 s; -w 2 for every 2 s)
 izone solar set-address 192.168.1.50    # your inverter's address; tested before it's saved
 izone solar clear-address
 izone -v solar                       # raw JSON
