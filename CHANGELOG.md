@@ -5,9 +5,38 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
-## [Unreleased]
+## [1.9.0] - 2026-12-05
+
+### Added
+- Redesigned dashboards. iZone: "Now" tiles with sparklines (inside, outside, aircon mode,
+  setpoint, fan, solar, home use, grid); "Today" (energy, self-sufficiency, solar used at home,
+  aircon hours, warmest vs coolest zone and the difference); Comfort (zones now beside all zones
+  and outside over time, aircon mode and fan over time, zone damper settings over time);
+  Temperatures, Energy and Weather charts. Weather charts look back an hour so short ranges
+  still show a line. iZone
+  service gains summary tiles (uptime, requests, failed requests, response time, memory, errors).
+- Consistent colours: fixed colours for solar, home use, grid and sold; one temperature scale
+  (blue cool, grey comfortable 21–24 °C, red warm); UV index colours; green/amber/red only for
+  good/warning/bad.
+- An **Each zone** section at the end of the iZone dashboard (collapsed; click it to open): one
+  chart per zone (temperature and setpoint), three to a row, for every zone with a sensor; new
+  zones appear by themselves.
+- `contrib/grafana/dashboards.py` generates the dashboards; `just dashboards` runs it.
+- An **Efficiency** section: aircon efficiency (°C·h held per estimated kWh, cooling and heating),
+  estimated aircon energy per day, energy efficiency (self-sufficiency, solar used at home) and
+  the coil temperature difference, each per day with a 7-day trend on the same chart. Cooling or
+  heating is read from the supply air (more than 1 °C colder or warmer than the room), so Auto
+  mode counts correctly. Schema version 4 (applied automatically): an `aircon_5m` summary and
+  `izone_efficiency_daily(from, to, time zone)`.
+- **Controller following** and **Time as control zone**: which zone the controller followed over
+  time (iZone's control zone, `CtrlZone`; blue while the aircon ran, grey while it was off), and
+  each zone's share of the aircon's running time as the control zone, busiest first.
+  `izone_control_zone`, `izone_control_share` and `izone_zone_names` in the database.
 
 ### Fixed
+- Weather was recorded every 20 minutes instead of 10: the collector checked just before the
+  10-minute cache expired and skipped a round. It now checks every minute (a cache lookup) and
+  fetches as soon as the cache is due.
 - `just up` could create new database passwords for an existing metrics database (its folder is
   readable only by the database, so it looked empty), locking izone and Grafana out. `.env` is
   now the source of truth: `just up` and `just fresh` set the database passwords from it on every

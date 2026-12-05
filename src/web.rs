@@ -1131,7 +1131,10 @@ fn record_zone(ctx: &Ctx, z: &Value, source: &str) {
 
 const COLLECT_CONTROLLER_EVERY: Duration = Duration::from_secs(30);
 const COLLECT_SOLAR_EVERY: Duration = Duration::from_secs(10);
-const COLLECT_WEATHER_EVERY: Duration = Duration::from_secs(10 * 60);
+/// Weather is fetched when its 10-minute cache expires. Checking only every 10 minutes would land
+/// just before expiry and skip a round (20 minutes between readings), so check every minute:
+/// it's a cache lookup, and fetches only when the cache is due.
+const COLLECT_WEATHER_EVERY: Duration = Duration::from_secs(60);
 const COLLECT_PROCESS_EVERY: Duration = Duration::from_secs(60);
 
 fn collector(ctx: &Ctx) {

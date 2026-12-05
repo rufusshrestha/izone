@@ -45,6 +45,33 @@
         "current": {},
         "options": [],
         "sort": 0
+      },
+      {
+        "name": "zone",
+        "label": "Zones",
+        "type": "query",
+        "hide": 2,
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "izone-metrics"
+        },
+        "refresh": 2,
+        "query": "SELECT zone AS __value, coalesce(izone_pretty(last(name, bucket)), 'Zone ' || (zone + 1)) AS __text FROM zone_5m WHERE bucket > now() - INTERVAL '30 days' AND temp IS NOT NULL GROUP BY zone ORDER BY zone",
+        "definition": "",
+        "includeAll": true,
+        "multi": true,
+        "allValue": null,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [],
+        "sort": 0
       }
     ]
   },
@@ -56,7 +83,7 @@
       "title": "iZone service",
       "type": "link",
       "url": "/d/izone-service",
-      "icon": "dashboard",
+      "icon": "bolt",
       "keepTime": true,
       "includeVars": false,
       "targetBlank": false,
@@ -69,12 +96,12 @@
       "type": "stat",
       "id": 1,
       "title": "Inside",
-      "description": "The controller's temperature.",
+      "description": "The controller's temperature. Colour: blue cool, grey comfortable (21–24 °C), red warm.",
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 4,
-        "h": 4
+        "w": 3,
+        "h": 5
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -89,8 +116,8 @@
           },
           "editorMode": "code",
           "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT time, temp FROM system_snapshots WHERE time > now() - INTERVAL '15 minutes' ORDER BY time DESC LIMIT 1"
+          "format": "time_series",
+          "rawSql": "SELECT time, temp FROM izone_system_series($__timeFrom(), $__timeTo(), $__interval_ms / 1000.0)"
         }
       ],
       "fieldConfig": {
@@ -98,11 +125,43 @@
           "unit": "celsius",
           "decimals": 1,
           "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
+            "mode": "thresholds"
           },
           "mappings": [],
-          "noValue": "–"
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#86b6ef",
+                "value": null
+              },
+              {
+                "color": "#3987e5",
+                "value": 17
+              },
+              {
+                "color": "#256abf",
+                "value": 19
+              },
+              {
+                "color": "#6b6a65",
+                "value": 21
+              },
+              {
+                "color": "#b04848",
+                "value": 24
+              },
+              {
+                "color": "#d05a5a",
+                "value": 26
+              },
+              {
+                "color": "#e66767",
+                "value": 28
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -115,22 +174,24 @@
           "values": false
         },
         "colorMode": "none",
-        "graphMode": "none",
+        "graphMode": "area",
         "textMode": "value",
         "justifyMode": "center",
-        "wideLayout": true
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
       }
     },
     {
       "type": "stat",
       "id": 2,
-      "title": "Aircon",
-      "description": "",
+      "title": "Outside",
+      "description": "From the weather service, every 10 minutes.",
       "gridPos": {
-        "x": 4,
+        "x": 3,
         "y": 0,
-        "w": 4,
-        "h": 4
+        "w": 3,
+        "h": 5
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -145,8 +206,98 @@
           },
           "editorMode": "code",
           "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT time, sys_on::int AS on FROM system_snapshots WHERE time > now() - INTERVAL '15 minutes' ORDER BY time DESC LIMIT 1"
+          "format": "time_series",
+          "rawSql": "SELECT time, temp FROM izone_weather_series($__timeFrom()::timestamptz - INTERVAL '1 hour', $__timeTo(), $__interval_ms / 1000.0)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#86b6ef",
+                "value": null
+              },
+              {
+                "color": "#3987e5",
+                "value": 17
+              },
+              {
+                "color": "#256abf",
+                "value": 19
+              },
+              {
+                "color": "#6b6a65",
+                "value": 21
+              },
+              {
+                "color": "#b04848",
+                "value": 24
+              },
+              {
+                "color": "#d05a5a",
+                "value": 26
+              },
+              {
+                "color": "#e66767",
+                "value": 28
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "area",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "id": 3,
+      "title": "Aircon",
+      "description": "What the aircon is doing now.",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 3,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, CASE WHEN sys_on THEN mode ELSE 0 END AS state FROM system_snapshots WHERE time > now() - INTERVAL '15 minutes' ORDER BY time DESC LIMIT 1"
         }
       ],
       "fieldConfig": {
@@ -154,8 +305,7 @@
           "unit": "none",
           "decimals": 0,
           "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
+            "mode": "thresholds"
           },
           "mappings": [
             {
@@ -163,16 +313,57 @@
               "options": {
                 "0": {
                   "text": "Off",
+                  "color": "#383835",
                   "index": 0
                 },
                 "1": {
-                  "text": "On",
+                  "text": "Cooling",
+                  "color": "#3987e5",
                   "index": 1
+                },
+                "2": {
+                  "text": "Heating",
+                  "color": "#d95926",
+                  "index": 2
+                },
+                "3": {
+                  "text": "Fan only",
+                  "color": "#8a8984",
+                  "index": 3
+                },
+                "4": {
+                  "text": "Drying",
+                  "color": "#199e70",
+                  "index": 4
+                },
+                "5": {
+                  "text": "Auto",
+                  "color": "#9085e9",
+                  "index": 5
+                },
+                "6": {
+                  "text": "Exhaust",
+                  "color": "#8a8984",
+                  "index": 6
+                },
+                "7": {
+                  "text": "Pump only",
+                  "color": "#8a8984",
+                  "index": 7
                 }
               }
             }
           ],
-          "noValue": "–"
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -184,23 +375,25 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "none",
+        "colorMode": "background",
         "graphMode": "none",
         "textMode": "value",
         "justifyMode": "center",
-        "wideLayout": true
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
       }
     },
     {
       "type": "stat",
-      "id": 3,
-      "title": "Outside",
-      "description": "",
+      "id": 4,
+      "title": "Setpoint",
+      "description": "The temperature the controller is aiming for.",
       "gridPos": {
-        "x": 8,
+        "x": 9,
         "y": 0,
-        "w": 4,
-        "h": 4
+        "w": 3,
+        "h": 5
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -215,8 +408,8 @@
           },
           "editorMode": "code",
           "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT time, temp FROM weather_snapshots WHERE time > now() - INTERVAL '3 hours' ORDER BY time DESC LIMIT 1"
+          "format": "time_series",
+          "rawSql": "SELECT time, setpoint FROM izone_system_series($__timeFrom(), $__timeTo(), $__interval_ms / 1000.0)"
         }
       ],
       "fieldConfig": {
@@ -225,10 +418,19 @@
           "decimals": 1,
           "color": {
             "mode": "fixed",
-            "fixedColor": "text"
+            "fixedColor": "#d95926"
           },
           "mappings": [],
-          "noValue": "–"
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -241,78 +443,330 @@
           "values": false
         },
         "colorMode": "none",
-        "graphMode": "none",
+        "graphMode": "area",
         "textMode": "value",
         "justifyMode": "center",
-        "wideLayout": true
-      }
-    },
-    {
-      "type": "stat",
-      "id": 4,
-      "title": "Solar now",
-      "description": "",
-      "gridPos": {
-        "x": 12,
-        "y": 0,
-        "w": 4,
-        "h": 4
-      },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "izone-metrics"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "izone-metrics"
-          },
-          "editorMode": "code",
-          "rawQuery": true,
-          "format": "table",
-          "rawSql": "SELECT time, pv_w FROM solar_readings WHERE time > now() - INTERVAL '5 minutes' ORDER BY time DESC LIMIT 1"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "watt",
-          "decimals": 0,
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
-          "mappings": [],
-          "noValue": "–"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "none",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "wideLayout": true
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
       }
     },
     {
       "type": "stat",
       "id": 5,
-      "title": "Solar today",
-      "description": "Produced since midnight (from 5-minute averages).",
+      "title": "Fan",
+      "description": "",
       "gridPos": {
-        "x": 16,
+        "x": 12,
         "y": 0,
-        "w": 4,
-        "h": 4
+        "w": 3,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, CASE WHEN sys_on THEN fan ELSE 0 END AS fan FROM system_snapshots WHERE time > now() - INTERVAL '15 minutes' ORDER BY time DESC LIMIT 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Off",
+                  "color": "#383835",
+                  "index": 0
+                },
+                "1": {
+                  "text": "Low",
+                  "color": "#184f95",
+                  "index": 1
+                },
+                "2": {
+                  "text": "Medium",
+                  "color": "#2a78d6",
+                  "index": 2
+                },
+                "3": {
+                  "text": "High",
+                  "color": "#6da7ec",
+                  "index": 3
+                },
+                "4": {
+                  "text": "Auto",
+                  "color": "#9085e9",
+                  "index": 4
+                },
+                "5": {
+                  "text": "Top",
+                  "color": "#b7d3f6",
+                  "index": 5
+                }
+              }
+            }
+          ],
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "id": 6,
+      "title": "Solar",
+      "description": "What the panels are producing.",
+      "gridPos": {
+        "x": 15,
+        "y": 0,
+        "w": 3,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, pv_w FROM izone_solar_series($__timeFrom(), $__timeTo(), $__interval_ms / 1000.0)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#d95926"
+          },
+          "mappings": [],
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "area",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "id": 7,
+      "title": "Home use",
+      "description": "What the house is using, aircon included.",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 3,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, load_w FROM izone_solar_series($__timeFrom(), $__timeTo(), $__interval_ms / 1000.0)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#3987e5"
+          },
+          "mappings": [],
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "area",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "id": 8,
+      "title": "Grid",
+      "description": "Below zero (green): selling to the grid. Above zero: buying from it.",
+      "gridPos": {
+        "x": 21,
+        "y": 0,
+        "w": 3,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, grid_w FROM izone_solar_series($__timeFrom(), $__timeTo(), $__interval_ms / 1000.0)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#0ca30c",
+                "value": null
+              },
+              {
+                "color": "#199e70",
+                "value": 0
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "area",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "bargauge",
+      "id": 9,
+      "title": "Today",
+      "description": "Energy since midnight, from 5-minute averages.",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 7,
+        "h": 6
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -328,7 +782,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT sum(pv_w) / 12000 AS kwh FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz')"
+          "rawSql": "SELECT 'Solar' AS name, sum(pv_w) / 12000 AS kwh FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz') UNION ALL SELECT 'Home use', sum(load_w) / 12000 FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz') UNION ALL SELECT 'Bought', sum(import_w) / 12000 FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz') UNION ALL SELECT 'Sold', sum(export_w) / 12000 FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz')"
         }
       ],
       "fieldConfig": {
@@ -336,11 +790,160 @@
           "unit": "kwatth",
           "decimals": 1,
           "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
+            "mode": "palette-classic"
           },
-          "mappings": [],
-          "noValue": "–"
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "–",
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Solar"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d95926"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Home use"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#3987e5"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Bought"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#199e70"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Sold"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#c98500"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "sizing": "auto",
+        "minVizHeight": 16,
+        "maxVizHeight": 34,
+        "minVizWidth": 8,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
+        },
+        "legend": {
+          "showLegend": false
+        }
+      }
+    },
+    {
+      "type": "gauge",
+      "id": 10,
+      "title": "Self-sufficiency today",
+      "description": "Share of the home's energy today that didn't come from the grid.",
+      "gridPos": {
+        "x": 7,
+        "y": 5,
+        "w": 4,
+        "h": 6
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT 100 * (1 - sum(import_w) / nullif(sum(load_w), 0)) FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz')"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 0,
+          "min": 0,
+          "max": 100,
+          "noValue": "–",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#ec835a",
+                "value": null
+              },
+              {
+                "color": "#fab219",
+                "value": 40
+              },
+              {
+                "color": "#0ca30c",
+                "value": 70
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -352,23 +955,96 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "none",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "center",
-        "wideLayout": true
+        "showThresholdMarkers": true,
+        "showThresholdLabels": false,
+        "minVizHeight": 75,
+        "minVizWidth": 75,
+        "sizing": "auto"
+      }
+    },
+    {
+      "type": "gauge",
+      "id": 11,
+      "title": "Solar used at home",
+      "description": "Share of today's solar used in the house rather than sold.",
+      "gridPos": {
+        "x": 11,
+        "y": 5,
+        "w": 4,
+        "h": 6
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT 100 * (1 - sum(export_w) / nullif(sum(pv_w), 0)) FROM solar_5m WHERE bucket >= time_bucket(INTERVAL '1 day', now(), '$tz')"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 0,
+          "min": 0,
+          "max": 100,
+          "noValue": "–",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#ec835a",
+                "value": null
+              },
+              {
+                "color": "#fab219",
+                "value": 40
+              },
+              {
+                "color": "#0ca30c",
+                "value": 70
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdMarkers": true,
+        "showThresholdLabels": false,
+        "minVizHeight": 75,
+        "minVizWidth": 75,
+        "sizing": "auto"
       }
     },
     {
       "type": "stat",
-      "id": 6,
+      "id": 12,
       "title": "Aircon today",
       "description": "Hours the aircon has run since midnight.",
       "gridPos": {
-        "x": 20,
-        "y": 0,
-        "w": 4,
-        "h": 4
+        "x": 15,
+        "y": 5,
+        "w": 3,
+        "h": 6
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -392,11 +1068,19 @@
           "unit": "h",
           "decimals": 1,
           "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
+            "mode": "thresholds"
           },
           "mappings": [],
-          "noValue": "–"
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -412,32 +1096,275 @@
         "graphMode": "none",
         "textMode": "value",
         "justifyMode": "center",
-        "wideLayout": true
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "id": 13,
+      "title": "Warmest vs coolest",
+      "description": "The warmest and coolest zones with a sensor, and how far apart they are: green within 2 °C, amber 2–4 °C, red over 4 °C.",
+      "gridPos": {
+        "x": 18,
+        "y": 5,
+        "w": 6,
+        "h": 6
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH z AS (SELECT DISTINCT ON (zone) zone, name, temp, setpoint FROM izone_zone_series(now() - INTERVAL '20 minutes', now(), 600) WHERE temp IS NOT NULL ORDER BY zone, time DESC), w AS (SELECT name, temp FROM z ORDER BY temp DESC LIMIT 1), c AS (SELECT name, temp FROM z ORDER BY temp LIMIT 1) SELECT now() AS time, 'Warmest · ' || w.name AS metric, w.temp AS value FROM w"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH z AS (SELECT DISTINCT ON (zone) zone, name, temp, setpoint FROM izone_zone_series(now() - INTERVAL '20 minutes', now(), 600) WHERE temp IS NOT NULL ORDER BY zone, time DESC), w AS (SELECT name, temp FROM z ORDER BY temp DESC LIMIT 1), c AS (SELECT name, temp FROM z ORDER BY temp LIMIT 1) SELECT now() AS time, 'Coolest · ' || c.name AS metric, c.temp AS value FROM c"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "WITH z AS (SELECT DISTINCT ON (zone) zone, name, temp, setpoint FROM izone_zone_series(now() - INTERVAL '20 minutes', now(), 600) WHERE temp IS NOT NULL ORDER BY zone, time DESC), w AS (SELECT name, temp FROM z ORDER BY temp DESC LIMIT 1), c AS (SELECT name, temp FROM z ORDER BY temp LIMIT 1) SELECT now() AS time, 'Difference' AS metric, w.temp - c.temp AS value FROM w, c"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#86b6ef",
+                "value": null
+              },
+              {
+                "color": "#3987e5",
+                "value": 17
+              },
+              {
+                "color": "#256abf",
+                "value": 19
+              },
+              {
+                "color": "#6b6a65",
+                "value": 21
+              },
+              {
+                "color": "#b04848",
+                "value": 24
+              },
+              {
+                "color": "#d05a5a",
+                "value": 26
+              },
+              {
+                "color": "#e66767",
+                "value": 28
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Difference"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#0ca30c",
+                      "value": null
+                    },
+                    {
+                      "color": "#fab219",
+                      "value": 2
+                    },
+                    {
+                      "color": "#ec835a",
+                      "value": 4
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "unit",
+                "value": "celsius"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "horizontal"
       }
     },
     {
       "type": "row",
-      "title": "Temperatures",
+      "title": "Comfort",
       "collapsed": false,
-      "id": 7,
+      "id": 14,
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 11,
         "w": 24,
         "h": 1
       },
       "panels": []
     },
     {
-      "type": "timeseries",
-      "id": 8,
-      "title": "Zones and outside",
-      "description": "Each zone with a working sensor. Outside (dashed) is from the weather service.",
+      "type": "bargauge",
+      "id": 15,
+      "title": "Zones now",
+      "description": "Each zone with a sensor. Colour: blue cool, grey comfortable, red warm.",
       "gridPos": {
         "x": 0,
-        "y": 5,
-        "w": 24,
-        "h": 10
+        "y": 12,
+        "w": 7,
+        "h": 11
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT name, temp FROM (SELECT DISTINCT ON (zone) zone, name, temp, setpoint FROM izone_zone_series(now() - INTERVAL '20 minutes', now(), 600) WHERE temp IS NOT NULL ORDER BY zone, time DESC) z ORDER BY zone"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#86b6ef",
+                "value": null
+              },
+              {
+                "color": "#3987e5",
+                "value": 17
+              },
+              {
+                "color": "#256abf",
+                "value": 19
+              },
+              {
+                "color": "#6b6a65",
+                "value": 21
+              },
+              {
+                "color": "#b04848",
+                "value": 24
+              },
+              {
+                "color": "#d05a5a",
+                "value": 26
+              },
+              {
+                "color": "#e66767",
+                "value": 28
+              }
+            ]
+          },
+          "noValue": "–",
+          "min": 14,
+          "max": 32
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "sizing": "auto",
+        "minVizHeight": 16,
+        "maxVizHeight": 34,
+        "minVizWidth": 8,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
+        },
+        "legend": {
+          "showLegend": false
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 16,
+      "title": "Zones and outside",
+      "description": "Every zone with a working sensor. Outside (dashed) is from the weather service.",
+      "gridPos": {
+        "x": 7,
+        "y": 12,
+        "w": 17,
+        "h": 11
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -464,7 +1391,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT time, temp AS \"Outside\" FROM izone_weather_series($__timeFrom(), $__timeTo(), $__interval_ms / 1000.0)"
+          "rawSql": "SELECT time, temp AS \"Outside\" FROM izone_weather_series($__timeFrom()::timestamptz - INTERVAL '1 hour', $__timeTo(), $__interval_ms / 1000.0)"
         }
       ],
       "fieldConfig": {
@@ -477,11 +1404,16 @@
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
+            "gradientMode": "none",
+            "showPoints": "auto",
             "lineInterpolation": "smooth",
             "spanNulls": true,
             "axisBorderShow": false,
-            "gradientMode": "none"
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
           },
           "decimals": 1
         },
@@ -508,6 +1440,10 @@
                     6
                   ]
                 }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 3
               }
             ]
           }
@@ -522,20 +1458,452 @@
         },
         "tooltip": {
           "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "state-timeline",
+      "id": 17,
+      "title": "Aircon",
+      "description": "Mode and fan speed over time.",
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 24,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT t AS time, CASE m WHEN 0 THEN 'Off' WHEN 1 THEN 'Cooling' WHEN 2 THEN 'Heating' WHEN 3 THEN 'Fan only' WHEN 4 THEN 'Drying' WHEN 5 THEN 'Auto' WHEN 6 THEN 'Exhaust' WHEN 7 THEN 'Pump only' ELSE 'Code ' || m END AS \"Mode\", CASE f WHEN 0 THEN 'Off' WHEN 1 THEN 'Low' WHEN 2 THEN 'Medium' WHEN 3 THEN 'High' WHEN 4 THEN 'Auto' WHEN 5 THEN 'Top' ELSE 'Code ' || f END AS \"Fan\" FROM (SELECT $__timeGroup(time, $__interval) AS t, last(CASE WHEN sys_on THEN mode ELSE 0 END, time) AS m, last(CASE WHEN sys_on THEN fan ELSE 0 END, time) AS f FROM system_snapshots WHERE $__timeFilter(time) GROUP BY 1) s ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "Off": {
+                  "color": "#383835",
+                  "index": 0
+                },
+                "Cooling": {
+                  "color": "#3987e5",
+                  "index": 1
+                },
+                "Heating": {
+                  "color": "#d95926",
+                  "index": 2
+                },
+                "Fan only": {
+                  "color": "#8a8984",
+                  "index": 3
+                },
+                "Drying": {
+                  "color": "#199e70",
+                  "index": 4
+                },
+                "Auto": {
+                  "color": "#9085e9",
+                  "index": 5
+                },
+                "Exhaust": {
+                  "color": "#8a8984",
+                  "index": 6
+                },
+                "Pump only": {
+                  "color": "#8a8984",
+                  "index": 7
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "Off": {
+                  "color": "#383835",
+                  "index": 0
+                },
+                "Low": {
+                  "color": "#184f95",
+                  "index": 1
+                },
+                "Medium": {
+                  "color": "#2a78d6",
+                  "index": 2
+                },
+                "High": {
+                  "color": "#6da7ec",
+                  "index": 3
+                },
+                "Auto": {
+                  "color": "#9085e9",
+                  "index": 4
+                },
+                "Top": {
+                  "color": "#b7d3f6",
+                  "index": 5
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "lineWidth": 0,
+            "fillOpacity": 90
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "mergeValues": true,
+        "showValue": "auto",
+        "alignValue": "center",
+        "rowHeight": 0.85,
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single",
           "sort": "none"
         }
       }
     },
     {
-      "type": "timeseries",
-      "id": 9,
-      "title": "Controller",
-      "description": "The controller's temperature, its setpoint, and the air coming out of the vents.",
+      "type": "state-timeline",
+      "id": 18,
+      "title": "Controller following",
+      "description": "Which zone the controller is following (iZone's control zone). When the zones control the system, iZone follows the zone that needs it most. Blue: followed while the aircon ran; grey: followed while it was off.",
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 28,
+        "w": 16,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT t AS time, n AS metric, st AS state FROM (SELECT time AS t, zone AS z, name AS n, state AS st FROM izone_control_zone($__timeFrom(), $__timeTo(), $__interval_ms / 1000.0)) s ORDER BY 1, z"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "Followed, aircon on": {
+                  "color": "#3987e5",
+                  "index": 0
+                },
+                "Followed, aircon off": {
+                  "color": "#6b6a65",
+                  "index": 1
+                },
+                "Not followed": {
+                  "color": "transparent",
+                  "index": 2
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "lineWidth": 0,
+            "fillOpacity": 90
+          },
+          "displayName": "${__series.name}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "mergeValues": true,
+        "showValue": "never",
+        "alignValue": "center",
+        "rowHeight": 0.85,
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "metric"
+            ],
+            "keepFields": false,
+            "naming": {
+              "asLabels": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "bargauge",
+      "id": 19,
+      "title": "Time as control zone",
+      "description": "Each zone's share of the aircon's running time in this range while the controller followed it: the rooms that drove the aircon most.",
+      "gridPos": {
+        "x": 16,
+        "y": 28,
+        "w": 8,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT name, share FROM izone_control_share($__timeFrom(), $__timeTo())"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#3987e5"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "–",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "sizing": "auto",
+        "minVizHeight": 16,
+        "maxVizHeight": 34,
+        "minVizWidth": 8,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
+        },
+        "legend": {
+          "showLegend": false
+        },
+        "text": {
+          "titleSize": 14,
+          "valueSize": 16
+        }
+      }
+    },
+    {
+      "type": "state-timeline",
+      "id": 20,
+      "title": "Zone dampers",
+      "description": "Each zone's setting: Auto (the controller opens and closes it to reach the zone's setpoint), Open, Closed, Override or Constant.",
+      "gridPos": {
+        "x": 0,
+        "y": 37,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT t AS time, n AS metric, CASE m WHEN 1 THEN 'Open' WHEN 2 THEN 'Closed' WHEN 3 THEN 'Auto' WHEN 4 THEN 'Override' WHEN 5 THEN 'Constant' ELSE 'Code ' || m END AS mode FROM (SELECT $__timeGroup(time, $__interval) AS t, zone AS z, coalesce(izone_pretty(last(name, time)), 'Zone ' || (zone + 1)) AS n, last(mode, time) AS m FROM zone_snapshots WHERE $__timeFilter(time) GROUP BY 1, zone) s ORDER BY 1, z"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "Open": {
+                  "color": "#199e70",
+                  "index": 0
+                },
+                "Closed": {
+                  "color": "#383835",
+                  "index": 1
+                },
+                "Auto": {
+                  "color": "#3987e5",
+                  "index": 2
+                },
+                "Override": {
+                  "color": "#c98500",
+                  "index": 3
+                },
+                "Constant": {
+                  "color": "#9085e9",
+                  "index": 4
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "lineWidth": 0,
+            "fillOpacity": 90
+          },
+          "displayName": "${__series.name}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "mergeValues": true,
+        "showValue": "auto",
+        "alignValue": "center",
+        "rowHeight": 0.85,
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "metric"
+            ],
+            "keepFields": false,
+            "naming": {
+              "asLabels": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Temperatures",
+      "collapsed": false,
+      "id": 21,
+      "gridPos": {
+        "x": 0,
+        "y": 46,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "id": 22,
+      "title": "Controller",
+      "description": "The controller's temperature (coloured by temperature), its setpoint, and the air coming out of the vents.",
+      "gridPos": {
+        "x": 0,
+        "y": 47,
         "w": 12,
-        "h": 8
+        "h": 9
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -558,17 +1926,23 @@
         "defaults": {
           "unit": "celsius",
           "color": {
-            "mode": "fixed"
+            "mode": "fixed",
+            "fixedColor": "#3987e5"
           },
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
+            "gradientMode": "none",
+            "showPoints": "auto",
             "lineInterpolation": "smooth",
             "spanNulls": true,
             "axisBorderShow": false,
-            "gradientMode": "none"
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
           },
           "decimals": 1
         },
@@ -582,9 +1956,48 @@
               {
                 "id": "color",
                 "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#3987e5"
+                  "mode": "thresholds"
                 }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#86b6ef",
+                      "value": null
+                    },
+                    {
+                      "color": "#3987e5",
+                      "value": 17
+                    },
+                    {
+                      "color": "#256abf",
+                      "value": 19
+                    },
+                    {
+                      "color": "#6b6a65",
+                      "value": 21
+                    },
+                    {
+                      "color": "#b04848",
+                      "value": 24
+                    },
+                    {
+                      "color": "#d05a5a",
+                      "value": 26
+                    },
+                    {
+                      "color": "#e66767",
+                      "value": 28
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.gradientMode",
+                "value": "scheme"
               }
             ]
           },
@@ -639,20 +2052,20 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       }
     },
     {
       "type": "timeseries",
-      "id": 10,
-      "title": "Aircon running",
-      "description": "Share of the time the aircon was on, per point on the chart.",
+      "id": 23,
+      "title": "Outside",
+      "description": "Outside temperature, coloured by temperature, and what it feels like (dashed).",
       "gridPos": {
         "x": 12,
-        "y": 15,
+        "y": 47,
         "w": 12,
-        "h": 8
+        "h": 9
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -668,40 +2081,109 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT time, on_pct AS \"Running\" FROM izone_system_series($__timeFrom(), $__timeTo(), $__interval_ms / 1000.0)"
+          "rawSql": "SELECT time, temp AS \"Temperature\", feels_like AS \"Feels like\" FROM izone_weather_series($__timeFrom()::timestamptz - INTERVAL '1 hour', $__timeTo(), $__interval_ms / 1000.0)"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
+          "unit": "celsius",
           "color": {
-            "mode": "fixed"
+            "mode": "fixed",
+            "fixedColor": "#8a8984"
           },
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
+            "gradientMode": "none",
+            "showPoints": "auto",
             "lineInterpolation": "smooth",
             "spanNulls": true,
             "axisBorderShow": false,
-            "gradientMode": "none"
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
           },
-          "decimals": 0,
-          "min": 0
+          "decimals": 1
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "Running"
+              "options": "Temperature"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#86b6ef",
+                      "value": null
+                    },
+                    {
+                      "color": "#3987e5",
+                      "value": 17
+                    },
+                    {
+                      "color": "#256abf",
+                      "value": 19
+                    },
+                    {
+                      "color": "#6b6a65",
+                      "value": 21
+                    },
+                    {
+                      "color": "#b04848",
+                      "value": 24
+                    },
+                    {
+                      "color": "#d05a5a",
+                      "value": 26
+                    },
+                    {
+                      "color": "#e66767",
+                      "value": 28
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.gradientMode",
+                "value": "scheme"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Feels like"
             },
             "properties": [
               {
                 "id": "color",
                 "value": {
                   "mode": "fixed",
-                  "fixedColor": "#3987e5"
+                  "fixedColor": "#8a8984"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
                 }
               }
             ]
@@ -710,25 +2192,25 @@
       },
       "options": {
         "legend": {
-          "showLegend": false,
+          "showLegend": true,
           "displayMode": "list",
           "placement": "bottom",
           "calcs": []
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       }
     },
     {
       "type": "row",
-      "title": "Solar",
+      "title": "Energy",
       "collapsed": false,
-      "id": 11,
+      "id": 24,
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 56,
         "w": 24,
         "h": 1
       },
@@ -736,14 +2218,14 @@
     },
     {
       "type": "timeseries",
-      "id": 12,
+      "id": 25,
       "title": "Power",
-      "description": "Grid: above zero is buying from the grid, below zero is selling to it.",
+      "description": "Solar production (shaded), what the house uses, and the grid: above zero buying, below zero selling.",
       "gridPos": {
         "x": 0,
-        "y": 24,
-        "w": 12,
-        "h": 8
+        "y": 57,
+        "w": 24,
+        "h": 10
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -766,19 +2248,25 @@
         "defaults": {
           "unit": "watt",
           "color": {
-            "mode": "fixed"
+            "mode": "fixed",
+            "fixedColor": "#8a8984"
           },
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
+            "gradientMode": "opacity",
+            "showPoints": "auto",
             "lineInterpolation": "smooth",
             "spanNulls": true,
             "axisBorderShow": false,
-            "gradientMode": "none"
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
           },
-          "decimals": 0
+          "decimals": 1
         },
         "overrides": [
           {
@@ -793,6 +2281,10 @@
                   "mode": "fixed",
                   "fixedColor": "#d95926"
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 25
               }
             ]
           },
@@ -823,6 +2315,10 @@
                   "mode": "fixed",
                   "fixedColor": "#199e70"
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 12
               }
             ]
           }
@@ -837,20 +2333,20 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       }
     },
     {
       "type": "barchart",
-      "id": 13,
+      "id": 26,
       "title": "Energy per day",
       "description": "Per day (midnight to midnight here), from 5-minute averages.",
       "gridPos": {
-        "x": 12,
-        "y": 24,
-        "w": 12,
-        "h": 8
+        "x": 0,
+        "y": 67,
+        "w": 16,
+        "h": 9
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -952,7 +2448,7 @@
         "orientation": "vertical",
         "groupWidth": 0.75,
         "barWidth": 0.9,
-        "barRadius": 0.1,
+        "barRadius": 0.15,
         "showValue": "never",
         "stacking": "none",
         "xTickLabelRotation": 0,
@@ -972,28 +2468,15 @@
       }
     },
     {
-      "type": "row",
-      "title": "Aircon and weather",
-      "collapsed": false,
-      "id": 14,
-      "gridPos": {
-        "x": 0,
-        "y": 32,
-        "w": 24,
-        "h": 1
-      },
-      "panels": []
-    },
-    {
       "type": "barchart",
-      "id": 15,
+      "id": 27,
       "title": "Aircon hours per day",
       "description": "",
       "gridPos": {
-        "x": 0,
-        "y": 33,
-        "w": 12,
-        "h": 8
+        "x": 16,
+        "y": 67,
+        "w": 8,
+        "h": 9
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -1050,7 +2533,7 @@
         "orientation": "vertical",
         "groupWidth": 0.75,
         "barWidth": 0.9,
-        "barRadius": 0.1,
+        "barRadius": 0.15,
         "showValue": "never",
         "stacking": "none",
         "xTickLabelRotation": 0,
@@ -1070,15 +2553,28 @@
       }
     },
     {
-      "type": "timeseries",
-      "id": 16,
-      "title": "Weather",
-      "description": "",
+      "type": "row",
+      "title": "Efficiency",
+      "collapsed": false,
+      "id": 28,
       "gridPos": {
-        "x": 12,
-        "y": 33,
+        "x": 0,
+        "y": 76,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "id": 29,
+      "title": "Aircon efficiency",
+      "description": "Estimated. How many degrees the aircon held the house away from the outside temperature, for how long, per kWh (e.g. 10 °C below outside for 5 hours on 10 kWh = 5). Higher is better. Aircon energy is the home's use above its average while the aircon was off that day. Days with under half an hour or 0.5 kWh of running are left out.",
+      "gridPos": {
+        "x": 0,
+        "y": 77,
         "w": 12,
-        "h": 8
+        "h": 9
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -1094,24 +2590,32 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT time, temp AS \"Temperature\", feels_like AS \"Feels like\" FROM izone_weather_series($__timeFrom(), $__timeTo(), $__interval_ms / 1000.0)"
+          "rawSql": "SELECT time, cooling_eff AS \"Cooling\", cooling_eff_trend AS \"Cooling (7-day trend)\", heating_eff AS \"Heating\", heating_eff_trend AS \"Heating (7-day trend)\" FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz') ORDER BY 1"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "celsius",
+          "unit": "suffix: °C·h/kWh",
           "color": {
-            "mode": "fixed"
+            "mode": "fixed",
+            "fixedColor": "#8a8984"
           },
           "custom": {
-            "drawStyle": "line",
+            "drawStyle": "bars",
             "lineWidth": 2,
-            "fillOpacity": 0,
-            "showPoints": "never",
+            "fillOpacity": 85,
+            "gradientMode": "none",
+            "showPoints": "auto",
             "lineInterpolation": "smooth",
             "spanNulls": true,
             "axisBorderShow": false,
-            "gradientMode": "none"
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "barAlignment": 0,
+            "barWidthFactor": 0.6
           },
           "decimals": 1
         },
@@ -1119,7 +2623,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Temperature"
+              "options": "Cooling"
             },
             "properties": [
               {
@@ -1128,13 +2632,92 @@
                   "mode": "fixed",
                   "fixedColor": "#3987e5"
                 }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 10
               }
             ]
           },
           {
             "matcher": {
               "id": "byName",
-              "options": "Feels like"
+              "options": "Cooling (7-day trend)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#3987e5"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 3
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Heating"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d95926"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Heating (7-day trend)"
             },
             "properties": [
               {
@@ -1152,6 +2735,29 @@
                     8,
                     6
                   ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 3
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
                 }
               }
             ]
@@ -1173,14 +2779,14 @@
     },
     {
       "type": "timeseries",
-      "id": 17,
-      "title": "UV index",
-      "description": "",
+      "id": 30,
+      "title": "Aircon energy (estimated)",
+      "description": "Estimated aircon energy per day: the home's use above its average while the aircon was off that day. The dashed line is the 7-day trend of the total.",
       "gridPos": {
-        "x": 0,
-        "y": 41,
+        "x": 12,
+        "y": 77,
         "w": 12,
-        "h": 6
+        "h": 9
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -1196,24 +2802,649 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT time, uv AS \"UV\" FROM izone_weather_series($__timeFrom(), $__timeTo(), $__interval_ms / 1000.0)"
+          "rawSql": "SELECT time, cooling_kwh AS \"Cooling\", heating_kwh AS \"Heating\", NULL::float8 AS \"Total\", aircon_kwh_trend AS \"Total (7-day trend)\" FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz') ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "kwatth",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8a8984"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 2,
+            "fillOpacity": 85,
+            "gradientMode": "none",
+            "showPoints": "auto",
+            "lineInterpolation": "smooth",
+            "spanNulls": true,
+            "axisBorderShow": false,
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "barAlignment": 0,
+            "barWidthFactor": 0.6
+          },
+          "decimals": 1,
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cooling"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#3987e5"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Heating"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d95926"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Total"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8a8984"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Total (7-day trend)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8a8984"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 3
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Total"
+            },
+            "properties": [
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": true,
+                  "viz": true
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 31,
+      "title": "Energy efficiency",
+      "description": "Self-sufficiency: share of the home's energy that didn't come from the grid. Solar used at home: share of the solar used in the house rather than sold. Higher is better for both.",
+      "gridPos": {
+        "x": 0,
+        "y": 86,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, self_sufficiency AS \"Self-sufficiency\", self_sufficiency_trend AS \"Self-sufficiency (7-day trend)\", solar_used AS \"Solar used at home\", solar_used_trend AS \"Solar used at home (7-day trend)\" FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz') ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8a8984"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 2,
+            "fillOpacity": 85,
+            "gradientMode": "none",
+            "showPoints": "auto",
+            "lineInterpolation": "smooth",
+            "spanNulls": true,
+            "axisBorderShow": false,
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "barAlignment": 0,
+            "barWidthFactor": 0.6
+          },
+          "decimals": 1,
+          "min": 0,
+          "max": 100
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Self-sufficiency"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#3987e5"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Self-sufficiency (7-day trend)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#3987e5"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 3
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Solar used at home"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d95926"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Solar used at home (7-day trend)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d95926"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 3
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 32,
+      "title": "Coil temperature difference",
+      "description": "Measured. How much colder (cooling) or warmer (heating) the air from the vents is than the room while running. A difference that shrinks over weeks can mean a dirty filter or the system losing performance.",
+      "gridPos": {
+        "x": 12,
+        "y": 86,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, cooling_delta AS \"Cooling\", cooling_delta_trend AS \"Cooling (7-day trend)\", heating_delta AS \"Heating\", heating_delta_trend AS \"Heating (7-day trend)\" FROM izone_efficiency_daily($__timeFrom(), $__timeTo(), '$tz') ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#8a8984"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 2,
+            "fillOpacity": 85,
+            "gradientMode": "none",
+            "showPoints": "auto",
+            "lineInterpolation": "smooth",
+            "spanNulls": true,
+            "axisBorderShow": false,
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "barAlignment": 0,
+            "barWidthFactor": 0.6
+          },
+          "decimals": 1,
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cooling"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#3987e5"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cooling (7-day trend)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#3987e5"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 3
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Heating"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d95926"
+                }
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "points"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Heating (7-day trend)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d95926"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 3
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "Weather",
+      "collapsed": false,
+      "id": 33,
+      "gridPos": {
+        "x": 0,
+        "y": 95,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "id": 34,
+      "title": "UV index",
+      "description": "Coloured by the UV index categories: green low, yellow moderate, orange high, red very high, violet extreme.",
+      "gridPos": {
+        "x": 0,
+        "y": 96,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, uv AS \"UV\" FROM izone_weather_series($__timeFrom()::timestamptz - INTERVAL '1 hour', $__timeTo(), $__interval_ms / 1000.0)"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "none",
           "color": {
-            "mode": "fixed"
+            "mode": "palette-classic-by-name"
           },
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
-            "fillOpacity": 0,
-            "showPoints": "never",
+            "fillOpacity": 20,
+            "gradientMode": "opacity",
+            "showPoints": "auto",
             "lineInterpolation": "smooth",
             "spanNulls": true,
             "axisBorderShow": false,
-            "gradientMode": "none"
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
           },
           "decimals": 1,
           "min": 0
@@ -1228,9 +3459,40 @@
               {
                 "id": "color",
                 "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#9085e9"
+                  "mode": "thresholds"
                 }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "#0ca30c",
+                      "value": null
+                    },
+                    {
+                      "color": "#fab219",
+                      "value": 3
+                    },
+                    {
+                      "color": "#ec835a",
+                      "value": 6
+                    },
+                    {
+                      "color": "#d03b3b",
+                      "value": 8
+                    },
+                    {
+                      "color": "#9085e9",
+                      "value": 11
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.gradientMode",
+                "value": "scheme"
               }
             ]
           }
@@ -1245,20 +3507,20 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       }
     },
     {
       "type": "timeseries",
-      "id": 18,
+      "id": 35,
       "title": "Humidity",
       "description": "",
       "gridPos": {
         "x": 12,
-        "y": 41,
+        "y": 96,
         "w": 12,
-        "h": 6
+        "h": 7
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -1274,45 +3536,36 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT time, humidity AS \"Humidity\" FROM izone_weather_series($__timeFrom(), $__timeTo(), $__interval_ms / 1000.0)"
+          "rawSql": "SELECT time, humidity AS \"Humidity\" FROM izone_weather_series($__timeFrom()::timestamptz - INTERVAL '1 hour', $__timeTo(), $__interval_ms / 1000.0)"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "percent",
           "color": {
-            "mode": "fixed"
+            "mode": "fixed",
+            "fixedColor": "#3987e5"
           },
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
-            "fillOpacity": 0,
-            "showPoints": "never",
+            "fillOpacity": 20,
+            "gradientMode": "opacity",
+            "showPoints": "auto",
             "lineInterpolation": "smooth",
             "spanNulls": true,
             "axisBorderShow": false,
-            "gradientMode": "none"
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
           },
           "decimals": 0,
-          "min": 0
+          "min": 0,
+          "max": 100
         },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Humidity"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#199e70"
-                }
-              }
-            ]
-          }
-        ]
+        "overrides": []
       },
       "options": {
         "legend": {
@@ -1323,9 +3576,176 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       }
+    },
+    {
+      "type": "row",
+      "title": "Each zone",
+      "collapsed": true,
+      "id": 36,
+      "gridPos": {
+        "x": 0,
+        "y": 103,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [
+        {
+          "type": "timeseries",
+          "id": 37,
+          "title": "${zone:text}",
+          "description": "This zone's temperature (coloured by temperature) and its setpoint (dashed).",
+          "gridPos": {
+            "x": 0,
+            "y": 104,
+            "w": 8,
+            "h": 7
+          },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "izone-metrics"
+              },
+              "editorMode": "code",
+              "rawQuery": true,
+              "format": "time_series",
+              "rawSql": "SELECT time, temp AS \"Temperature\", setpoint AS \"Setpoint\" FROM izone_zone_series($__timeFrom(), $__timeTo(), $__interval_ms / 1000.0) WHERE zone = $zone ORDER BY 1"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "celsius",
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "#8a8984"
+              },
+              "custom": {
+                "drawStyle": "line",
+                "lineWidth": 2,
+                "fillOpacity": 15,
+                "gradientMode": "opacity",
+                "showPoints": "auto",
+                "lineInterpolation": "smooth",
+                "spanNulls": true,
+                "axisBorderShow": false,
+                "axisSoftMin": null,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Temperature"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "thresholds"
+                    }
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "#86b6ef",
+                          "value": null
+                        },
+                        {
+                          "color": "#3987e5",
+                          "value": 17
+                        },
+                        {
+                          "color": "#256abf",
+                          "value": 19
+                        },
+                        {
+                          "color": "#6b6a65",
+                          "value": 21
+                        },
+                        {
+                          "color": "#b04848",
+                          "value": 24
+                        },
+                        {
+                          "color": "#d05a5a",
+                          "value": 26
+                        },
+                        {
+                          "color": "#e66767",
+                          "value": 28
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "custom.gradientMode",
+                    "value": "scheme"
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Setpoint"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "#8a8984"
+                    }
+                  },
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "fill": "dash",
+                      "dash": [
+                        8,
+                        6
+                      ]
+                    }
+                  },
+                  {
+                    "id": "custom.fillOpacity",
+                    "value": 0
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "showLegend": true,
+              "displayMode": "list",
+              "placement": "bottom",
+              "calcs": []
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "repeat": "zone",
+          "repeatDirection": "h",
+          "maxPerRow": 3
+        }
+      ]
     }
   ]
 }

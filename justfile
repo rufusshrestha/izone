@@ -3,7 +3,7 @@
 #   just up          set up anything missing (controller address, port, database passwords), then start in Docker
 #   just fresh       start over: remove the containers and volumes (password, saved locations), rebuild, start
 #   just clean       remove containers, image, volumes, local web data and build output (keeps the metrics)
-#   just grafana     where the dashboards are
+#   just grafana     where the dashboards are (just dashboards regenerates them)
 #   just backup-metrics / just delete-metrics
 #   just install     build and install the izone command (~/.cargo/bin or ~/.local/bin; asks before sudo)
 #   just uninstall   remove everything izone installed, except the metrics
@@ -78,6 +78,10 @@ grafana:
     #!/usr/bin/env bash
     port=$(grep -s '^GRAFANA_PORT=' .env | cut -d= -f2- || true)
     echo "Grafana: http://localhost:${port:-3000}  (viewing needs no login; to edit: user admin, password GRAFANA_ADMIN_PASSWORD in .env)"
+
+# Regenerate the Grafana dashboards from contrib/grafana/dashboards.py (Grafana reloads them within a minute)
+dashboards:
+    python3 contrib/grafana/dashboards.py
 
 # Save a backup of the metrics database to data/backups/
 backup-metrics:

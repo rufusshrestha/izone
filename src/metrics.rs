@@ -31,7 +31,7 @@ const SPOOL_MAX_BYTES: u64 = 100 * 1024 * 1024;
 const REPLAY_LINES_PER_ROUND: usize = 5_000; // so replaying a backlog never starves new data
 const BACKOFF_MIN: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
 /// The tables izone writes. Only these names ever reach SQL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -475,6 +475,105 @@ const TIMESCALE_SQL_V3: &[&str] = &[
        $$"#,
 ];
 
+/// TimescaleDB setup added in schema version 4: efficiency.
+/// - aircon_5m: per 5 minutes, how much of the time the aircon was cooling or heating, and the
+///   coil temperature difference (room vs supply air). Cooling or heating is read from the supply
+///   air (more than 1 °C colder or warmer than the room while on), so Auto mode counts correctly.
+/// - ctrl_zone: the zone the controller follows (iZone's control zone; it changes when the zones
+///   control the system). izone_zone_names() gives each zone's latest display name;
+///   izone_control_zone(from, to, step) each zone's state over time (followed or not), and
+///   izone_control_share(from, to) each zone's share of the aircon's running time as control zone.
+/// - izone_efficiency_daily(from, to, time zone): per day, with 7-day trends.
+///   * Aircon energy is estimated: the home's use above its average while the aircon was off
+///     that day (the aircon's own power isn't measured).
+///   * Efficiency = degree-hours held (outside vs inside, while running) per estimated kWh.
+///     Days with under half an hour or 0.5 kWh of running are left out (too little to judge).
+///   * Self-sufficiency and solar used at home, in %.
+const TIMESCALE_SQL_V4: &[&str] = &[
+    r#"CREATE MATERIALIZED VIEW IF NOT EXISTS aircon_5m WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
+       SELECT time_bucket(INTERVAL '5 minutes', time) AS bucket,
+              avg(CASE WHEN sys_on AND supply < temp - 1 THEN 1 ELSE 0 END::float8) AS cooling_fraction,
+              avg(CASE WHEN sys_on AND supply > temp + 1 THEN 1 ELSE 0 END::float8) AS heating_fraction,
+              avg(CASE WHEN sys_on AND supply < temp - 1 THEN temp - supply END) AS cooling_delta,
+              avg(CASE WHEN sys_on AND supply > temp + 1 THEN supply - temp END) AS heating_delta,
+              avg(temp) AS inside,
+              avg(sys_on::int::float8) AS on_fraction,
+              last(CASE WHEN raw->>'CtrlZone' ~ '^[0-9]+$' THEN (raw->>'CtrlZone')::int END, time) AS ctrl_zone
+       FROM system_snapshots GROUP BY 1 WITH NO DATA"#,
+    "SELECT add_continuous_aggregate_policy('aircon_5m', start_offset => INTERVAL '1 day', end_offset => INTERVAL '5 minutes', schedule_interval => INTERVAL '5 minutes', if_not_exists => TRUE)",
+    "CALL refresh_continuous_aggregate('aircon_5m', NULL, NULL)",
+    r#"CREATE OR REPLACE FUNCTION izone_zone_names() RETURNS TABLE (zone smallint, name text) LANGUAGE sql STABLE AS $$
+         SELECT zone, coalesce(izone_pretty(last(name, bucket)), 'Zone ' || (zone + 1)) FROM zone_5m GROUP BY zone
+       $$"#,
+    // One row per zone and step: whether the controller followed it, with the aircon on or off.
+    r#"CREATE OR REPLACE FUNCTION izone_control_zone(p_from timestamptz, p_to timestamptz, p_step double precision)
+       RETURNS TABLE ("time" timestamptz, zone smallint, name text, state text) LANGUAGE sql STABLE AS $$
+         WITH x AS (
+           SELECT time_bucket(make_interval(secs => greatest(p_step, 300)), bucket) AS t, last(ctrl_zone, bucket) AS c,
+                  avg(on_fraction) AS on_f
+             FROM aircon_5m WHERE bucket >= p_from - INTERVAL '5 minutes' AND bucket < p_to GROUP BY 1)
+         SELECT x.t, n.zone, n.name,
+                CASE WHEN x.c IS DISTINCT FROM n.zone THEN 'Not followed'
+                     WHEN x.on_f >= 0.5 THEN 'Followed, aircon on' ELSE 'Followed, aircon off' END
+           FROM x CROSS JOIN izone_zone_names() n
+          ORDER BY 1, 2
+       $$"#,
+    // Weighted by running time: a zone counts while the aircon is on and following it.
+    r#"CREATE OR REPLACE FUNCTION izone_control_share(p_from timestamptz, p_to timestamptz)
+       RETURNS TABLE (name text, hours float8, share float8) LANGUAGE sql STABLE AS $$
+         WITH r AS (SELECT ctrl_zone AS c, sum(on_fraction) / 12 AS h FROM aircon_5m
+                     WHERE bucket >= p_from AND bucket < p_to AND ctrl_zone IS NOT NULL GROUP BY 1)
+         SELECT coalesce(n.name, 'Zone ' || (r.c + 1)), r.h, 100 * r.h / nullif(sum(r.h) OVER (), 0)
+           FROM r LEFT JOIN izone_zone_names() n ON n.zone = r.c
+          WHERE r.h > 0
+          ORDER BY r.h DESC
+       $$"#,
+    r#"CREATE OR REPLACE FUNCTION izone_efficiency_daily(p_from timestamptz, p_to timestamptz, p_tz text)
+       RETURNS TABLE ("time" timestamptz, cooling_eff float8, heating_eff float8, cooling_eff_trend float8, heating_eff_trend float8,
+                      cooling_kwh float8, heating_kwh float8, aircon_kwh_trend float8,
+                      self_sufficiency float8, solar_used float8, self_sufficiency_trend float8, solar_used_trend float8,
+                      cooling_delta float8, heating_delta float8, cooling_delta_trend float8, heating_delta_trend float8)
+       LANGUAGE sql STABLE AS $$
+         WITH b AS (
+           SELECT time_bucket(INTERVAL '1 day', a.bucket, p_tz) AS day, a.cooling_fraction AS cf, a.heating_fraction AS hf,
+                  a.cooling_delta AS cd, a.heating_delta AS hd, a.inside, s.load_w, s.pv_w, s.import_w, s.export_w, w.temp AS outside
+             FROM aircon_5m a
+             LEFT JOIN solar_5m s ON s.bucket = a.bucket
+             LEFT JOIN weather_1h w ON w.bucket = time_bucket(INTERVAL '1 hour', a.bucket)
+            WHERE a.bucket >= p_from - INTERVAL '8 days' AND a.bucket < p_to),
+         base AS (SELECT day, avg(load_w) FILTER (WHERE cf + hf = 0) AS baseline_w FROM b GROUP BY day),
+         d AS (
+           SELECT b.day,
+                  sum(cf) / 12 AS cool_h, sum(hf) / 12 AS heat_h,
+                  sum(cf * (outside - inside)) / 12 AS cool_lift,
+                  sum(hf * (inside - outside)) / 12 AS heat_lift,
+                  sum(CASE WHEN outside IS NOT NULL THEN cf * greatest(load_w - base.baseline_w, 0) END) / 12000 AS cool_kwh_w,
+                  sum(CASE WHEN outside IS NOT NULL THEN hf * greatest(load_w - base.baseline_w, 0) END) / 12000 AS heat_kwh_w,
+                  sum(cf * greatest(load_w - base.baseline_w, 0)) / 12000 AS cool_kwh,
+                  sum(hf * greatest(load_w - base.baseline_w, 0)) / 12000 AS heat_kwh,
+                  avg(cd) AS cd, avg(hd) AS hd,
+                  100 * (1 - sum(import_w) / nullif(sum(load_w), 0)) AS ss,
+                  100 * (1 - sum(export_w) / nullif(sum(pv_w), 0)) AS su
+             FROM b JOIN base USING (day) GROUP BY b.day),
+         e AS (
+           SELECT day, cool_kwh, heat_kwh, cd, hd, ss, su,
+                  CASE WHEN cool_h >= 0.5 AND cool_kwh_w >= 0.5 THEN cool_lift / cool_kwh_w END AS ce,
+                  CASE WHEN heat_h >= 0.5 AND heat_kwh_w >= 0.5 THEN heat_lift / heat_kwh_w END AS he
+             FROM d)
+         -- Trends over the 7 days up to each day (including the week before the range), then the range.
+         SELECT * FROM (
+           SELECT day, ce, he,
+                  avg(ce) OVER w AS ce_t, avg(he) OVER w AS he_t,
+                  cool_kwh, heat_kwh, avg(coalesce(cool_kwh, 0) + coalesce(heat_kwh, 0)) OVER w AS kwh_t,
+                  ss, su, avg(ss) OVER w AS ss_t, avg(su) OVER w AS su_t,
+                  cd, hd, avg(cd) OVER w AS cd_t, avg(hd) OVER w AS hd_t
+             FROM e
+           WINDOW w AS (ORDER BY day RANGE BETWEEN INTERVAL '6 days' PRECEDING AND CURRENT ROW)
+         ) t WHERE t.day >= time_bucket(INTERVAL '1 day', p_from, p_tz)
+         ORDER BY 1
+       $$"#,
+];
+
 /// Grafana's read-only user (created by the database's first-start script) may read every table.
 const GRANTS_SQL: &str = r#"
 DO $$ BEGIN
@@ -504,6 +603,11 @@ fn migrate(client: &mut postgres::Client) -> Result<String, String> {
                 }
                 if version < 3 {
                     for sql in TIMESCALE_SQL_V3 {
+                        client.batch_execute(sql).map_err(fail)?;
+                    }
+                }
+                if version < 4 {
+                    for sql in TIMESCALE_SQL_V4 {
                         client.batch_execute(sql).map_err(fail)?;
                     }
                 }

@@ -37,7 +37,7 @@
       "title": "iZone",
       "type": "link",
       "url": "/d/izone",
-      "icon": "dashboard",
+      "icon": "apps",
       "keepTime": true,
       "includeVars": false,
       "targetBlank": false,
@@ -47,13 +47,426 @@
   ],
   "panels": [
     {
-      "type": "timeseries",
+      "type": "stat",
       "id": 1,
-      "title": "Requests per minute",
-      "description": "Web UI and API requests, by result: 2xx fine, 4xx refused or not found, 5xx failed (often the controller not answering).",
+      "title": "Uptime",
+      "description": "Since izone web last started.",
       "gridPos": {
         "x": 0,
         "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT time, uptime_seconds FROM process_stats ORDER BY time DESC LIMIT 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "id": 2,
+      "title": "Requests",
+      "description": "Web UI and API requests in the time range.",
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) FROM http_requests WHERE $__timeFilter(time)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "id": 3,
+      "title": "Failed requests",
+      "description": "Share of requests that failed (5xx), usually the controller or inverter not answering.",
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT 100.0 * count(*) FILTER (WHERE status >= 500) / nullif(count(*), 0) FROM http_requests WHERE $__timeFilter(time)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#0ca30c",
+                "value": null
+              },
+              {
+                "color": "#fab219",
+                "value": 1
+              },
+              {
+                "color": "#d03b3b",
+                "value": 5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "id": 4,
+      "title": "Median response",
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) FROM http_requests WHERE $__timeFilter(time)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "id": 5,
+      "title": "Memory",
+      "description": "izone web's memory in use.",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, rss_bytes FROM process_stats WHERE $__timeFilter(time) ORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#3987e5"
+          },
+          "mappings": [],
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a8984",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "area",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "id": 6,
+      "title": "Errors",
+      "description": "Controller, inverter and weather errors in the time range.",
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "izone-metrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "izone-metrics"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) FROM errors WHERE $__timeFilter(time)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "noValue": "–",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#0ca30c",
+                "value": null
+              },
+              {
+                "color": "#fab219",
+                "value": 1
+              },
+              {
+                "color": "#d03b3b",
+                "value": 20
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "orientation": "auto"
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 7,
+      "title": "Requests per minute",
+      "description": "Requests by result, stacked: 2xx fine, 4xx refused or not found, 5xx failed (often the controller not answering).",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
         "w": 12,
         "h": 8
       },
@@ -78,17 +491,23 @@
         "defaults": {
           "unit": "reqpm",
           "color": {
-            "mode": "fixed"
+            "mode": "fixed",
+            "fixedColor": "#8a8984"
           },
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
-            "fillOpacity": 0,
-            "showPoints": "never",
+            "fillOpacity": 30,
+            "gradientMode": "opacity",
+            "showPoints": "auto",
             "lineInterpolation": "smooth",
             "spanNulls": true,
             "axisBorderShow": false,
-            "gradientMode": "none"
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
           },
           "decimals": 1,
           "min": 0
@@ -165,18 +584,18 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       }
     },
     {
       "type": "timeseries",
-      "id": 2,
+      "id": 8,
       "title": "Response time",
       "description": "",
       "gridPos": {
         "x": 12,
-        "y": 0,
+        "y": 4,
         "w": 12,
         "h": 8
       },
@@ -201,19 +620,24 @@
         "defaults": {
           "unit": "ms",
           "color": {
-            "mode": "fixed"
+            "mode": "fixed",
+            "fixedColor": "#8a8984"
           },
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
+            "gradientMode": "none",
+            "showPoints": "auto",
             "lineInterpolation": "smooth",
             "spanNulls": true,
             "axisBorderShow": false,
-            "gradientMode": "none"
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
           },
-          "decimals": 0,
           "min": 0
         },
         "overrides": [
@@ -229,6 +653,10 @@
                   "mode": "fixed",
                   "fixedColor": "#3987e5"
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 15
               }
             ]
           },
@@ -258,18 +686,18 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       }
     },
     {
       "type": "timeseries",
-      "id": 3,
+      "id": 9,
       "title": "CPU",
-      "description": "100% = one CPU core. Container: everything in izone's container (or its service, outside Docker).",
+      "description": "100% = one CPU core. Container: everything in izone's container (or its session, outside Docker).",
       "gridPos": {
         "x": 0,
-        "y": 8,
+        "y": 12,
         "w": 12,
         "h": 8
       },
@@ -287,24 +715,30 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "time_series",
-          "rawSql": "SELECT $__timeGroupAlias(time, $__interval), avg(izone) AS \"izone\", avg(container) AS \"Container\" FROM ( SELECT time,  100 * (cpu_seconds - lag(cpu_seconds) OVER w) / nullif(extract(epoch FROM time - lag(time) OVER w), 0) AS izone,  100 * (container_cpu_seconds - lag(container_cpu_seconds) OVER w) / nullif(extract(epoch FROM time - lag(time) OVER w), 0) AS container FROM process_stats WHERE time BETWEEN $__timeFrom()::timestamptz - INTERVAL '5 minutes' AND $__timeTo() WINDOW w AS (ORDER BY time)) c WHERE $__timeFilter(time) AND izone >= 0 GROUP BY 1 ORDER BY 1"
+          "rawSql": "SELECT $__timeGroupAlias(time, $__interval), avg(izone) AS \"izone\", avg(container) AS \"Container\" FROM ( SELECT time,  100 * (cpu_seconds - lag(cpu_seconds) OVER w) / nullif(extract(epoch FROM time - lag(time) OVER w), 0) AS izone,  100 * (container_cpu_seconds - lag(container_cpu_seconds) OVER w) / nullif(extract(epoch FROM time - lag(time) OVER w), 0) AS container FROM process_stats WHERE time BETWEEN $__timeFrom()::timestamptz - INTERVAL '5 minutes' AND $__timeTo() WINDOW w AS (ORDER BY time)) c WHERE $__timeFilter(time) AND izone >= 0 AND (container IS NULL OR container >= 0) GROUP BY 1 ORDER BY 1"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "percent",
           "color": {
-            "mode": "fixed"
+            "mode": "fixed",
+            "fixedColor": "#8a8984"
           },
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
+            "gradientMode": "none",
+            "showPoints": "auto",
             "lineInterpolation": "smooth",
             "spanNulls": true,
             "axisBorderShow": false,
-            "gradientMode": "none"
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
           },
           "decimals": 1,
           "min": 0
@@ -322,6 +756,10 @@
                   "mode": "fixed",
                   "fixedColor": "#3987e5"
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 15
               }
             ]
           },
@@ -351,18 +789,18 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       }
     },
     {
       "type": "timeseries",
-      "id": 4,
+      "id": 10,
       "title": "Memory",
       "description": "",
       "gridPos": {
         "x": 12,
-        "y": 8,
+        "y": 12,
         "w": 12,
         "h": 8
       },
@@ -387,17 +825,23 @@
         "defaults": {
           "unit": "bytes",
           "color": {
-            "mode": "fixed"
+            "mode": "fixed",
+            "fixedColor": "#8a8984"
           },
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
-            "showPoints": "never",
+            "gradientMode": "none",
+            "showPoints": "auto",
             "lineInterpolation": "smooth",
             "spanNulls": true,
             "axisBorderShow": false,
-            "gradientMode": "none"
+            "axisSoftMin": null,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
           },
           "decimals": 0,
           "min": 0
@@ -415,6 +859,10 @@
                   "mode": "fixed",
                   "fixedColor": "#3987e5"
                 }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 15
               }
             ]
           },
@@ -469,18 +917,18 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       }
     },
     {
       "type": "table",
-      "id": 5,
+      "id": 11,
       "title": "Commands",
       "description": "Changes sent to the aircon (from the web UI, and later the automation).",
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 20,
         "w": 24,
         "h": 8
       },
@@ -510,7 +958,40 @@
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Result"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "OK": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      },
+                      "Failed": {
+                        "color": "#d03b3b",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "showHeader": true,
@@ -522,12 +1003,12 @@
     },
     {
       "type": "table",
-      "id": 6,
+      "id": 12,
       "title": "Errors",
       "description": "",
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 28,
         "w": 16,
         "h": 8
       },
@@ -569,12 +1050,12 @@
     },
     {
       "type": "table",
-      "id": 7,
+      "id": 13,
       "title": "Automation switch",
       "description": "",
       "gridPos": {
         "x": 16,
-        "y": 24,
+        "y": 28,
         "w": 8,
         "h": 8
       },
@@ -604,7 +1085,40 @@
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Automation"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "On": {
+                        "color": "#0ca30c",
+                        "index": 0
+                      },
+                      "Off": {
+                        "color": "#8a8984",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "showHeader": true,
