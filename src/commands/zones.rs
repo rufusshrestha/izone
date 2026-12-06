@@ -63,6 +63,15 @@ fn zone_name_at(client: &Client, index: u8) -> Result<String, String> {
     Ok(v["ZonesV2"]["Name"].as_str().unwrap_or("").trim().to_string())
 }
 
+/// A zone's mode (1 open, 2 closed, 3 Climate, 4 override, 5 constant).
+fn zone_mode_at(client: &Client, index: u8) -> Result<u64, String> {
+    let v = make_query_request(client, json!({ "iZoneV2Request": { "Type": 2, "No": index, "No1": 0 } }))?;
+    v["ZonesV2"]["Mode"].as_u64().ok_or_else(|| "Unexpected controller response (no zone mode)".to_string())
+}
+
+/// ZoneMode for Climate ("auto"): the controller holds the zone at its setpoint.
+const ZONE_MODE_CLIMATE: u64 = 3;
+
 /// "Master Bed", "master_bed", "MASTER-BED" -> "masterbed"
 fn squash(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
@@ -276,6 +285,14 @@ pub fn control_zone(client: &Client, zone_name: &str, action: &str, value: Optio
 
     // Only make a command request if command_data is Some
     if let Some(cmd_data) = command_data {
+        // The controller switches a zone to Climate whenever its setpoint is set. For a zone that
+        // isn't in Climate (e.g. closed), the setpoint is only saved for later: its mode is put back.
+        let restore_mode = if action == "set_setpoint" {
+            zone_mode_at(client, zone_index).ok().filter(|m| *m != ZONE_MODE_CLIMATE)
+        } else {
+            None
+        };
+
         make_command_request(client, cmd_data.clone()) // Use .clone() to allow sending the same data twice
             .expect(&format!("Failed to execute '{}' for zone '{}'", action, zone_name));
 
@@ -284,6 +301,11 @@ pub fn control_zone(client: &Client, zone_name: &str, action: &str, value: Optio
             thread::sleep(Duration::from_millis(100)); // 0.1 second delay
             make_command_request(client, cmd_data)
                 .expect(&format!("Failed to re-execute '{}' for zone '{}' after delay", action, zone_name));
+        }
+        if let Some(mode) = restore_mode {
+            thread::sleep(Duration::from_millis(100));
+            make_command_request(client, json!({"ZoneMode": {"Index": zone_index, "Mode": mode}}))
+                .expect(&format!("Failed to restore the mode of zone '{}'", zone_name));
         }
 
         println!("╔{}╗", "═".repeat(BOX_WIDTH));
@@ -297,7 +319,12 @@ pub fn control_zone(client: &Client, zone_name: &str, action: &str, value: Optio
             "constant" => format!("Zone '{}' successfully set to {} mode.", capitalized_zone_name.green(), "Constant".yellow()),
             "set_setpoint" => {
                 let setpoint_raw = value.expect("Setpoint temperature is required for set_setpoint action.");
-                format!("Setpoint for zone '{}' successfully set to {}°C", capitalized_zone_name.green(), setpoint_raw.green())
+                if restore_mode.is_some() {
+                    // The zone keeps its mode (e.g. closed); the target applies once it's in Climate.
+                    format!("Zone '{}' target {}°C saved for Climate mode.", capitalized_zone_name.green(), setpoint_raw.green())
+                } else {
+                    format!("Setpoint for zone '{}' successfully set to {}°C", capitalized_zone_name.green(), setpoint_raw.green())
+                }
             },
             "set_max_air" => {
                 let percentage_raw = value.expect("Max air percentage is required.");

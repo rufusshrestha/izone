@@ -1329,6 +1329,9 @@ fn sys_fan(name: &str, allow_nongasheat: bool) -> Result<u8, (u16, String)> {
     }
 }
 
+/// ZoneMode for Climate ("auto"): the controller holds the zone at its setpoint.
+const ZONE_MODE_CLIMATE: u64 = 3;
+
 fn zone_mode(name: &str) -> Result<u8, (u16, String)> {
     match name.to_lowercase().as_str() {
         "open" => Ok(1),
@@ -1469,6 +1472,14 @@ fn post_zone(ctx: &Ctx, index: u8, b: &Value) -> ApiResult {
     if cmds.is_empty() {
         return Err(bad("Nothing to change"));
     }
+    // The controller switches a zone to Climate whenever its setpoint is set. Changing only the
+    // setpoint of a zone that isn't in Climate (e.g. closed) should just save it for later, so
+    // the zone's mode is put back afterwards.
+    let restore_mode = if b.get("setpoint").is_some() && b.get("mode").is_none() {
+        query(ctx, 2, index, "ZonesV2")?.get("Mode").and_then(Value::as_u64).filter(|m| *m != ZONE_MODE_CLIMATE)
+    } else {
+        None
+    };
     for cmd in &cmds {
         send_all(ctx, std::slice::from_ref(cmd))?;
         if cmd.get("ZoneSetpoint").is_some() {
@@ -1476,6 +1487,10 @@ fn post_zone(ctx: &Ctx, index: u8, b: &Value) -> ApiResult {
             thread::sleep(Duration::from_millis(100));
             send_all(ctx, std::slice::from_ref(cmd))?;
         }
+    }
+    if let Some(mode) = restore_mode {
+        thread::sleep(Duration::from_millis(100));
+        send_all(ctx, &[json!({"ZoneMode": {"Index": index, "Mode": mode}})])?;
     }
     query(ctx, 2, index, "ZonesV2")
 }

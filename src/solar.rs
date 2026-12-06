@@ -382,6 +382,24 @@ pub fn show(watch: Option<u64>) {
     }
 }
 
+/// The solar section of `izone status`: shown only when an inverter is set. A quick read (the
+/// status shouldn't wait long for an inverter that's off); if it doesn't answer, one line says so
+/// and the status still succeeds.
+pub fn status_section() {
+    use colored::Colorize;
+    let Ok(Some(base)) = address() else { return };
+    let quick = Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(2))
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .unwrap_or_else(|_| Client::new());
+    match read(&quick, &base) {
+        Ok(r) if unsafe { constants::VERBOSE } => println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default()),
+        Ok(r) => print_box(&base, &r),
+        Err(e) => eprintln!("{} {}", "Solar:".yellow(), e),
+    }
+}
+
 /// `izone solar set-address <address>`: test it, then save it.
 pub fn cli_set_address(raw: &str) {
     use colored::Colorize;

@@ -184,7 +184,7 @@ izone off
 
 #### Status Information
 ```bash
-# Get overall system status (detailed)
+# Get overall system status (detailed); with a solar inverter set, solar is shown below it
 izone status
 izone s  # Short alias
 
@@ -684,6 +684,9 @@ izone solar clear-address
 izone -v solar                       # raw JSON
 ```
 
+With an inverter set, `izone status` also shows the solar box under the aircon status. If the
+inverter doesn't answer within a few seconds, a single line says so and the status still works.
+
 ### Metrics and Grafana
 
 `izone web` can record everything it sees and does in a PostgreSQL/TimescaleDB database, for
@@ -1065,7 +1068,7 @@ izone fav -i 0 set-zones kitchen:3:2200 master:3:2100
 #### System
 - `izone on` - Turn on
 - `izone off` - Turn off
-- `izone status` - Get status
+- `izone status` - Get status (and solar, when an inverter is set)
 - `izone controller-temp` - Get temperature
 
 #### Zones

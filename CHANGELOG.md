@@ -5,6 +5,19 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.10.2] - 2026-12-06
+
+### Added
+- `izone status` shows the solar box under the aircon status when an inverter is set (a quick read:
+  if the inverter doesn't answer within about 2 seconds, one line says so). `izone pv` / `izone
+  solar` are unchanged.
+
+### Fixed
+- Changing the target temperature of a zone that isn't in Climate mode (e.g. a closed zone)
+  turned it on: the controller switches a zone to Climate whenever its setpoint is set. The web UI
+  and `izone zone <name> set-setpoint` now put the zone's mode back afterwards, so the target is
+  only saved for when the zone is next in Climate (the CLI says so).
+
 ## [1.10.1] - 2026-12-05
 
 ### Added

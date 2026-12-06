@@ -846,6 +846,7 @@ fn main() {
         },
         Commands::Status => {
             system::get_system_status(&client);
+            solar::status_section(); // only when an inverter is set
         }
         Commands::ControllerTemp => { // Changed from SystemTemp
             system::get_system_temperature(&client);
