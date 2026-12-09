@@ -5,6 +5,13 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.10.4] - 2026-12-10
+
+### Added
+- `izone status` shows the weather below the solar section: the same as `izone weather` (now, the
+  next 6 hours, today and tomorrow). Only when a weather location is set; a short time limit, with
+  one line if the weather service doesn't answer.
+
 ## [1.10.3] - 2026-12-10
 
 ### Fixed
