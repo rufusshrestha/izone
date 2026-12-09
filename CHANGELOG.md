@@ -5,6 +5,19 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.10.3] - 2026-12-10
+
+### Fixed
+- Controller discovery on computers whose firewall blocks incoming connections (e.g. macOS
+  "Block all incoming connections"): replies to the broadcast are dropped there. If the broadcast
+  gets no answer, izone now asks each address of the local network directly (paced, with a time
+  limit, a second pass if needed); the broadcast is still tried first and is unchanged elsewhere.
+  `just up`'s Python fallback does the same.
+- Discovery could hang indefinitely on macOS when sending to addresses with no device; sends now
+  have a time limit.
+- `just uninstall` on macOS: `realpath: illegal option -- m`. The cargo-install check now works
+  on macOS and Linux, so izone is removed with `cargo uninstall` as intended.
+
 ## [1.10.2] - 2026-12-06
 
 ### Added

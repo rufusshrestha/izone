@@ -256,9 +256,11 @@ uninstall:
       fi
     fi
     # 4. The izone commands.
+    # Physical path of cargo's bin folder (portable: macOS realpath has no -m).
+    cargo_bin_real=$( (CDPATH= cd "$cargo_bin" 2>/dev/null && pwd -P) || printf '%s' "$cargo_bin")
     for b in "${bins[@]}"; do
       dir=$(dirname "$b")
-      if [[ "$dir" == "$(realpath -m "$cargo_bin")" ]] && command -v cargo >/dev/null && cargo install --list | grep -q '^izone '; then
+      if [[ "$dir" == "$cargo_bin_real" ]] && command -v cargo >/dev/null && cargo install --list | grep -q '^izone '; then
         cargo uninstall izone --quiet && echo "✓ removed $b (cargo uninstall)"
       elif [[ "$dir" == /usr/bin ]] && command -v dpkg >/dev/null && dpkg -S "$b" >/dev/null 2>&1; then
         echo "  kept $b: it belongs to a system package (remove it with your package manager)"
@@ -327,18 +329,46 @@ _discover:
     done
     command -v python3 >/dev/null || exit 0
     python3 -I -c '
-    import socket
+    import ipaddress, socket
+    def answer(s):
+        try:
+            reply = s.recvfrom(1024)[0].decode(errors="ignore").split(",")
+        except OSError:
+            return None
+        ip = [p[3:] for p in reply if p.startswith("IP_")]
+        return "http://" + ip[0] if reply[0].startswith("ASPort_") and ip else None
+    # 1. Broadcast (the normal way).
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     s.settimeout(2)
+    found = None
     try:
         s.sendto(b"IASD", ("255.255.255.255", 12107))
-        reply = s.recvfrom(1024)[0].decode(errors="ignore").split(",")
-        ip = [p[3:] for p in reply if p.startswith("IP_")]
-        if reply[0].startswith("ASPort_") and ip:
-            print("http://" + ip[0])
+        found = answer(s)
     except OSError:
         pass
+    # 2. Fallback, only if nothing answered: ask each address of this /24 network from a fresh
+    #    socket (a firewall blocking incoming connections drops replies to a broadcast).
+    if not found:
+        try:
+            probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            probe.connect(("1.1.1.1", 53))
+            me = probe.getsockname()[0]
+            probe.close()
+            if ipaddress.ip_address(me).is_private:
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                s.settimeout(2)
+                for host in ipaddress.ip_network(me + "/24", strict=False).hosts():
+                    if str(host) != me:
+                        try:
+                            s.sendto(b"IASD", (str(host), 12107))
+                        except OSError:
+                            pass
+                found = answer(s)
+        except OSError:
+            pass
+    if found:
+        print(found)
     '
 
 # After the first start: show the Grafana login once.
