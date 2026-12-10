@@ -5,6 +5,11 @@ All notable changes to the iZone CLI project.
 **Author:** Rufus Shrestha
 **License:** MIT
 
+## [1.10.5] - 2026-12-10
+
+### Removed
+- The weather section in `izone status` (added in 1.10.4). Use `izone weather` for the weather.
+
 ## [1.10.4] - 2026-12-10
 
 ### Added
