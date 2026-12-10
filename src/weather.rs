@@ -727,39 +727,6 @@ pub fn day_label(i: usize, date: &str) -> String {
     }
 }
 
-/// UV text coloured by the UV index (green low ... magenta extreme).
-fn uv_colored(text: &str, uv: f64) -> colored::ColoredString {
-    use colored::Colorize;
-    match uv.round() as i64 {
-        i64::MIN..=2 => text.green(),
-        3..=5 => text.yellow(),
-        6..=7 => text.truecolor(255, 140, 0),
-        8..=10 => text.red(),
-        _ => text.magenta(),
-    }
-}
-
-/// Upcoming hours shown by `izone weather` (default) and `izone status`.
-pub const DEFAULT_HOURS: usize = 6;
-
-/// The weather under `izone status`: the same as `izone weather`. Only when the location is known
-/// without a lookup (saved, coordinates, or a place looked up before), with a short time limit;
-/// one line if the weather service doesn't answer in time. Nothing at all when no location is set
-/// or weather is off.
-pub fn status_section() {
-    use colored::Colorize;
-    let Some(Ok(location)) = location_offline() else { return };
-    let quick = Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(2))
-        .timeout(std::time::Duration::from_secs(3))
-        .build()
-        .unwrap_or_else(|_| Client::new());
-    match forecast(&quick, location) {
-        Ok(w) => print_weather(&w, DEFAULT_HOURS),
-        Err(e) => eprintln!("{} {}", "Weather:".yellow(), e.message),
-    }
-}
-
 pub fn show(client: &Client, hours: usize) {
     use colored::Colorize;
     let w = match fetch(client) {
@@ -773,17 +740,20 @@ pub fn show(client: &Client, hours: usize) {
             std::process::exit(1);
         }
     };
-    print_weather(&w, hours);
-}
-
-/// Print the weather (`izone weather`, and under `izone status`); raw data with -v.
-fn print_weather(w: &Weather, hours: usize) {
-    use colored::Colorize;
     if unsafe { constants::VERBOSE } {
-        println!("{}", serde_json::to_string_pretty(w).unwrap_or_default());
+        println!("{}", serde_json::to_string_pretty(&w).unwrap_or_default());
         return;
     }
-    let uv_colored = |uv: f64, label: &str| uv_colored(&format!("UV {:.0} {}", uv, label), uv);
+    let uv_colored = |uv: f64, label: &str| {
+        let t = format!("UV {:.0} {}", uv, label);
+        match uv.round() as i64 {
+            i64::MIN..=2 => t.green(),
+            3..=5 => t.yellow(),
+            6..=7 => t.truecolor(255, 140, 0),
+            8..=10 => t.red(),
+            _ => t.magenta(),
+        }
+    };
     let c = &w.current;
     println!("{} {}", "Weather for".bold(), w.location.name.bold());
     println!(

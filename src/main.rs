@@ -362,7 +362,7 @@ enum SolarAction {
 
 #[derive(Args, Debug)]
 struct WeatherArgs {
-    #[arg(long, default_value_t = weather::DEFAULT_HOURS as u8, value_parser = clap::value_parser!(u8).range(1..=11), help = "How many upcoming hours to show (1-11)")]
+    #[arg(long, default_value_t = 6, value_parser = clap::value_parser!(u8).range(1..=11), help = "How many upcoming hours to show (1-11)")]
     hours: u8,
     /// Defaults to showing the weather.
     #[command(subcommand)]
@@ -847,7 +847,6 @@ fn main() {
         Commands::Status => {
             system::get_system_status(&client);
             solar::status_section(); // only when an inverter is set
-            weather::status_section(); // only when a weather location is set
         }
         Commands::ControllerTemp => { // Changed from SystemTemp
             system::get_system_temperature(&client);
